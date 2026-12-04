@@ -318,7 +318,7 @@ const autoLH = () => { const ty = stdType(); return ty ? Math.max(ty.L, ty.W, ty
 const lhOf = t => (t.lh > 0 ? t.lh : autoLH());
 const maxTiers = t => Math.max(1, Math.round(t.H / lhOf(t))); // angefangene Lage zählt ab der Hälfte
 const tierOf = c => { const t = truckById(c.truckId); return t ? Math.floor((stackInfo(c).base + 1) / lhOf(t)) + 1 : 0; };
-const tiersUsed = t => { const memo = new Map(); return Math.ceil(casesIn(t.id).reduce((m, c) => Math.max(m, stackInfo(c, memo).top), 0) / lhOf(t) - .02); };
+const tiersUsed = t => { const memo = new Map(); return Math.min(maxTiers(t), Math.ceil(casesIn(t.id).reduce((m, c) => Math.max(m, stackInfo(c, memo).top), 0) / lhOf(t) - .02)); };
 // Schätzung aus der Kistenmenge: Grundfläche × Höhenanteil (Kisten bis halbe Lagenhöhe stapeln sich innerhalb einer Lage), Füllgrad 85 %
 function estimateTiers(trucks, cases) {
   const floor = trucks.reduce((s, t) => s + t.L * t.W * .85, 0), lh = lhOf(trucks[0]);
@@ -753,13 +753,14 @@ function findSpot(t, c, layer, rot = c.rot, tip = c.tip) {
   const rects = casesIn(t.id, layer).filter(o => o.id !== c.id).map(rectOf);
   barsIn(t.id, layer).forEach(b => rects.push({ x: 0, y: b.y, w: t.W, d: BAR_T }));
   const lower = layer > 1 ? casesIn(t.id, layer - 1).filter(o => o.id !== c.id) : [];
+  const upper = casesIn(t.id, layer + 1).filter(o => o.id !== c.id).map(rectOf); // nichts unter eine schon darüberliegende Kiste schieben
   if (layer > 1 && !lower.length) return null;
   const xs = [...new Set([0, t.W - f.w, ...rects.flatMap(r => [r.x + r.w, r.x - f.w]), ...lower.flatMap(o => [o.x, o.x + fp(o).w - f.w])])].filter(x => x >= 0 && x + f.w <= t.W).sort((a, b) => a - b);
   const ys = [...new Set([0, ...rects.map(r => r.y + r.d), ...lower.flatMap(o => [o.y, o.y + fp(o).d - f.d])])].filter(y => y >= 0 && y + f.d <= t.L).sort((a, b) => a - b);
   const memo = new Map();
   for (const y of ys) for (const x of xs) {
     const r = { x, y, w: f.w, d: f.d };
-    if (rects.some(o => overlap(r, o))) continue;
+    if (rects.some(o => overlap(r, o)) || upper.some(o => overlap(r, o))) continue;
     if (layer > 1) {
       const under = lower.filter(o => overlap(r, rectOf(o)));
       if (!under.length || under.some(o => typeOf(o).stack === false)) continue;
@@ -852,36 +853,37 @@ function suggestDialog() {
 }
 function suggestLoad(list, replan, bars) {
   const ids = list.map(t => t.id);
-  const snap = JSON.stringify({ cases: S.cases, bars: S.bars, trucks: S.trucks });
-  const restore = () => { const d = JSON.parse(snap); S.cases = d.cases; S.bars = d.bars; S.trucks = d.trucks; };
-  const maxN = Math.max(...list.map(maxTiers));
-  // kleinste Lagenzahl, mit der die meisten Kisten hineinpassen (begrenzt die Nutzlast, helfen mehr Lagen nicht)
-  const attempt = (N, pref) => {
-    restore(); tipPref = pref;
-    const lst = S.trucks.filter(t => ids.includes(t.id));
-    planCap = Object.fromEntries(lst.map(t => [t.id, N >= maxN ? t.H : Math.min(t.H, N * lhOf(t))]));
-    lst.forEach(t => { t.layers = 4; });
-    try { return planRun(lst, replan, bars); } finally { planCap = null; tipPref = false; }
-  };
-  // pro Lagenzahl zwei Varianten: aufrecht bevorzugt, hochkant bevorzugt (spart Grundfläche); gewählt wird die kleinste Lagenzahl mit den meisten Kisten, bei Gleichstand aufrecht
-  const anyTip = S.cases.some(c => typeOf(c).tip);
-  let res = null, bestN = 1, bestPref = false, bestPlaced = -1, done = false;
-  for (let N = 1; N <= maxN && !done; N++) for (const pref of anyTip ? [false, true] : [false]) {
-    const r = attempt(N, pref); if (!r) { done = true; break; }
-    if (r.placed > bestPlaced) { bestPlaced = r.placed; bestN = N; bestPref = pref; }
-    if (!r.failed.length) { done = true; break; }
-  }
-  if (bestPlaced < 0) { restore(); render(); return; }
-  res = attempt(bestN, bestPref);
-  for (const t of S.trucks.filter(t => ids.includes(t.id))) {
-    t.layers = Math.max(1, ...casesIn(t.id).map(c => c.layer));
-    autoOrder(t);
-  }
+  const res = planRun(list, replan, bars);
+  if (!res) { render(); return; }
+  const ts = S.trucks.filter(t => ids.includes(t.id));
+  for (const t of ts) { t.layers = Math.max(1, ...casesIn(t.id).map(c => c.layer)); autoOrder(t); }
   S.layer = 1; sel = null; commit();
-  const used = Math.max(...S.trucks.filter(t => ids.includes(t.id)).map(tiersUsed));
-  const ts = S.trucks.filter(t => ids.includes(t.id)), flat = used > 1 && ts.every(t => casesIn(t.id).every(c => c.layer === 1));
-  toast(`${res.placed} Kiste(n) geladen · ${used} ${used === 1 ? 'Lage' : 'Lagen'}` + (flat ? ' (alles auf dem Boden, nur hohe Kisten ragen darüber)' : '') + ` (Lagenhöhe ${fmt(lhOf(S.trucks.find(t => t.id === ids[0])))} mm)` + (res.failed.length ? ` · ${res.failed.length} passen nicht mehr hinein` + (S.trucks.filter(t => ids.includes(t.id)).every(t => t.kg && casesIn(t.id).reduce((s, c) => s + (+typeOf(c).kg || 0), 0) > t.kg * .9) ? ' (Nutzlast erreicht)' : '') + ' – noch einen Truck dazunehmen.' : ''));
+  const used = Math.max(...ts.map(tiersUsed)), flat = used > 1 && ts.every(t => casesIn(t.id).every(c => c.layer === 1));
+  const tipped = ts.reduce((n, t) => n + casesIn(t.id).filter(c => c.tip && typeOf(c).tip).length, 0);
+  const full = res.failed.length && ts.every(t => t.kg && casesIn(t.id).reduce((s, c) => s + (+typeOf(c).kg || 0), 0) > t.kg * .9);
+  toast(`${res.placed} Kiste(n) geladen · ${used} ${used === 1 ? 'Lage' : 'Lagen'}` + (flat ? ' (alles auf dem Boden, nur hohe Kisten ragen darüber)' : '') + ` (Lagenhöhe ${fmt(lhOf(ts[0]))} mm)`
+    + (tipped ? ` · ${tipped} gekippt` : '') + (res.failed.length ? ` · ${res.failed.length} passen nicht mehr hinein` + (full ? ' (Nutzlast erreicht)' : '') + ' – noch einen Truck dazunehmen.' : ''));
 }
+// erlaubte Formate eines Kistentyps (quer, längs, gekippt + gedreht); mit festem Format am Stapel nur dieses
+function orientOpts(ty) {
+  if (ty.pref) return [{ rot: !!ty.pref.rot, tip: !!ty.pref.tip && !!ty.tip }];
+  const o = [{ rot: false, tip: false }, { rot: true, tip: false }];
+  if (ty.tip) o.push({ rot: false, tip: true }, { rot: true, tip: true });
+  return o;
+}
+// Format mit der dichtesten Belegung einer Lage: Kisten quer nebeneinander × Kisten übereinander innerhalb der Lagenhöhe ÷ Tiefe einer Reihe
+function bestOrient(ty, t) {
+  const lh = lhOf(t); let best = null, bs = -1;
+  for (const o of orientOpts(ty)) {
+    const d = o.tip && ty.tip ? tipDims(ty) : { L: ty.L, W: ty.W, H: ty.H }, w = o.rot ? d.W : d.L, dd = o.rot ? d.L : d.W;
+    if (w > t.W || dd > t.L || d.H > t.H) continue;
+    const per = Math.floor(t.W / w) * (d.H <= lh ? Math.max(1, Math.floor(lh / d.H)) : lh / d.H) / dd * (o.tip ? .999 : 1);
+    if (per > bs) { bs = per; best = o; }
+  }
+  return best || orientOpts(ty)[0];
+}
+// Truckload-Vorschlag: Lage für Lage bis zur Ladekante. Erst wird Lage 1 über die ganze Länge gefüllt (inkl. Stapeln innerhalb der Lagenhöhe),
+// was dort keinen Platz findet, kommt in Lage 2 usw. Jede Kiste bekommt das Format, das am meisten Platz spart; in Lücken werden auch die anderen Formate probiert.
 function planRun(list, replan, bars) {
   if (replan) for (const t of list) { casesIn(t.id).forEach(c => { c.truckId = null; }); S.bars = S.bars.filter(b => b.truckId !== t.id); t.order = []; }
   const todo = S.cases.filter(c => !c.truckId);
@@ -905,25 +907,49 @@ function planRun(list, replan, bars) {
     }
     st.lastBar = y + BAR_T;
   };
-  let ti = 0, placed = 0; const failed = [];
-  for (const c of todo) {
-    let done = false;
-    for (let i = ti; i < list.length && !done; i++) {
-      const t = list[i], st = state.get(t.id);
-      if (bars && st.prevType && st.prevType !== c.typeId) addBar(t, st);
-      const sp = bestSpot(t, c);
-      if (sp) {
-        c.rot = sp.rot; c.tip = sp.tip; place(c, t, sp.x, sp.y, sp.layer); st.prevType = c.typeId; placed++; done = true; ti = i;
-        const ty = typeOf(c), kg = casesIn(t.id).reduce((s, o) => s + (+typeOf(o).kg || 0), 0);
-        if (t.kg && kg > t.kg) { c.truckId = null; syncOrder(t); placed--; done = false; ti = i + 1; }
+  const pick = new Map(); // Format je Kistentyp (nach Breite/Länge des ersten Trucks)
+  for (const c of todo) { const ty = typeOf(c); if (!pick.has(ty.id)) pick.set(ty.id, bestOrient(ty, list[0])); const o = pick.get(ty.id); c.rot = o.rot; c.tip = o.tip; }
+  const tryPlace = (t, c, cap) => {
+    planCap = { [t.id]: cap };
+    try {
+      const first = pick.get(c.typeId), opts = [first, ...orientOpts(typeOf(c)).filter(o => o.rot !== first.rot || o.tip !== first.tip)];
+      for (const o of opts) { // zuerst das gewählte Format; nur wenn es nirgends passt, die anderen (Lücken füllen)
+        let best = null;
+        for (let layer = 1; layer <= 4; layer++) {
+          const sp = findSpot(t, c, layer, o.rot, o.tip); if (!sp) continue;
+          const sc = (sp.y + sp.d) * 10 + layer;
+          if (!best || sc < best.sc) best = { ...sp, layer, sc };
+        }
+        if (best) return { ...best, rot: o.rot, tip: o.tip };
       }
-    }
-    if (!done) failed.push(c);
-  }
+      return null;
+    } finally { planCap = null; }
+  };
+  let rest = todo, placed = 0;
   for (const t of list) {
-    const st = state.get(t.id);
-    if (bars && casesIn(t.id).length) addBar(t, st); // Abschluss hinter der Ladung
+    if (!rest.length) break;
+    t.layers = 4;
+    const st = state.get(t.id), nT = maxTiers(t);
+    let heavy = false;
+    for (let tier = 1; tier <= nT && rest.length && !heavy; tier++) {
+      const cap = tier >= nT ? t.H : tier * lhOf(t), next = [];
+      for (const c of rest) {
+        if (heavy) { next.push(c); continue; }
+        if (bars && tier === 1 && st.prevType && st.prevType !== c.typeId) addBar(t, st);
+        const sp = tryPlace(t, c, cap);
+        if (!sp) { next.push(c); continue; }
+        c.rot = sp.rot; c.tip = sp.tip; place(c, t, sp.x, sp.y, sp.layer);
+        const kg = casesIn(t.id).reduce((s2, o) => s2 + (+typeOf(o).kg || 0), 0);
+        if (t.kg && kg > t.kg) { c.truckId = null; syncOrder(t); next.push(c); heavy = true; continue; } // Nutzlast erreicht: nächster Truck
+        if (tier === 1) st.prevType = c.typeId;
+        placed++;
+      }
+      rest = next;
+    }
   }
+  const failed = rest;
+  failed.forEach(applyPref);
+  if (bars) for (const t of list) if (casesIn(t.id).length) addBar(t, state.get(t.id)); // Abschluss hinter der Ladung
   return { placed, failed };
 }
 
