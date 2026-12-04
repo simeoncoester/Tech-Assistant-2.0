@@ -82,6 +82,7 @@ h3{font:600 15px 'Barlow Condensed',sans-serif;letter-spacing:.05em;text-transfo
 .cs .nm{font-size:.78em;opacity:.9;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cs.sel{outline:2.5px solid #fff;outline-offset:1px;z-index:5}
 .cs.warn{border:2px dashed var(--red)}
+.cs.tipped{background-image:repeating-linear-gradient(90deg,rgba(0,0,0,.16) 0 2px,transparent 2px 7px)!important}
 .cs.prio::after{content:'!';position:absolute;top:1px;right:3px;font-weight:800;color:#fff;text-shadow:0 0 3px #000}
 .cs.below{opacity:.22;pointer-events:none;filter:grayscale(.4)}
 .cs.ghost{position:fixed;z-index:100;pointer-events:none;opacity:.9;box-shadow:0 8px 24px rgba(0,0,0,.6)}
@@ -293,7 +294,12 @@ const groupOf = ty => S.groups.find(g => g.id === ty.groupId) || { name: '–', 
 const caseName = c => { const ty = typeOf(c); if (c.name) return c.name; const n = S.cases.filter(x => x.typeId === c.typeId).length; return n > 1 ? `${ty.name} ${c.idx}` : ty.name; };
 const caseColor = c => c.color || typeOf(c).color || groupOf(typeOf(c)).color;
 const caseContent = c => c.content ?? typeOf(c).content ?? '';
-const fp = c => { const t = typeOf(c); return c.rot ? { w: t.W, d: t.L } : { w: t.L, d: t.W }; };
+// Lage der Kiste: quer (Länge quer zum Truck), längs (gedreht), hochkant (gekippt: Höhe und Breite tauschen, nur wenn der Typ kippbar ist)
+const dimsOf = (c, tip = c.tip) => { const t = typeOf(c); return tip && t.tip ? { L: t.L, W: t.H, H: t.W } : { L: t.L, W: t.W, H: t.H }; };
+const fpOf = (c, rot = c.rot, tip = c.tip) => { const m = dimsOf(c, tip); return rot ? { w: m.W, d: m.L } : { w: m.L, d: m.W }; };
+const fp = c => fpOf(c);
+const tipName = ty => (ty.W >= ty.H ? 'hochkant' : 'flach');
+const orientName = c => (c.tip && typeOf(c).tip ? tipName(typeOf(c)) : c.rot ? 'längs' : 'quer');
 const casesIn = (tid, layer) => S.cases.filter(c => c.truckId === tid && (layer == null || c.layer === layer));
 const barsIn = (tid, layer) => S.bars.filter(b => b.truckId === tid && (layer == null || b.layer === layer));
 const fmt = n => Math.round(n).toLocaleString('de-DE');
@@ -318,7 +324,7 @@ function stackInfo(c, memo = new Map()) {
       if (typeOf(o).stack === false) soft = true;
     }
   }
-  const res = { base, top: base + typeOf(c).H, support, soft };
+  const res = { base, top: base + dimsOf(c).H, support, soft };
   memo.set(c.id, res);
   return res;
 }
@@ -415,7 +421,8 @@ function caseFace(el, c, w, d) {
   el.innerHTML = '';
   if (nr) el.append(h('span', { class: 'no' }, nr));
   if (Math.min(w, d) * k > 26 && w * k > 44) el.append(h('span', { class: 'nm' }, caseName(c)));
-  el.title = `${caseName(c)} – ${typeOf(c).L}×${typeOf(c).W}×${typeOf(c).H} mm`;
+  el.title = `${caseName(c)} – ${typeOf(c).L}×${typeOf(c).W}×${typeOf(c).H} mm, ${orientName(c)}`;
+  el.classList.toggle('tipped', !!(c.tip && typeOf(c).tip));
 }
 function caseEl(c, extra, memo) {
   const f = fp(c);
@@ -513,14 +520,14 @@ function renderInsp() {
       h('button', { class: 'btn sm', 'aria-label': 'Auswahl schließen', onclick: () => { sel = null; render(); } }, '×')),
     h('label', { class: 'f' }, 'Name dieser Kiste', h('input', { class: 'no-i18n', value: caseName(c), onchange: e => { const v = e.target.value.trim(); c.name = v && v !== caseName({ ...c, name: '' }) ? v : ''; commit(); } })),
     h('label', { class: 'f' }, 'Inhalt / Notiz', h('input', { value: caseContent(c), placeholder: 'z. B. 2× Kettenzug 1 t, 20 m', onchange: e => { c.content = e.target.value; commit(); } })),
-    h('div', { class: 'muted', style: { fontSize: '13px' } }, `${ty.name} · ${fmt(ty.L)} × ${fmt(ty.W)} × ${fmt(ty.H)} mm · ${fmt(ty.kg || 0)} kg` + (si && c.layer > 1 ? ` · steht auf ${fmt(si.base)} mm` : '')),
+    h('div', { class: 'muted', style: { fontSize: '13px' } }, `${ty.name} · ${fmt(ty.L)} × ${fmt(ty.W)} × ${fmt(ty.H)} mm · ${orientName(c)}` + (c.tip && ty.tip ? ` (${fmt(dimsOf(c).H)} mm hoch)` : '') + ` · ${fmt(ty.kg || 0)} kg` + (si && c.layer > 1 ? ` · steht auf ${fmt(si.base)} mm` : '')),
     palette(c.color, col => { c.color = col; commit(); }, true),
     h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: !!c.prio, onchange: e => { c.prio = e.target.checked; commit(); } }), 'Zuerst benötigt (als Letztes laden)'),
     t ? h('div', { class: 'row' },
-      h('button', { class: 'btn sm', onclick: () => rotate(c) }, '⟳ Drehen'),
+      orientBtns(c),
       t.layers > 1 ? h('select', { 'aria-label': 'Lage', onchange: e => { c.layer = +e.target.value; S.layer = c.layer; commit(); } }, Array.from({ length: t.layers }, (_, i) => h('option', { value: i + 1, selected: c.layer === i + 1 }, 'Lage ' + (i + 1)))) : null,
       h('button', { class: 'btn sm', onclick: () => autoPlace(c) }, 'Sinnvoller Platz'),
-      h('button', { class: 'btn sm danger', onclick: () => unplace(c) }, 'Ausladen')) : null,
+      h('button', { class: 'btn sm danger', onclick: () => unplace(c) }, 'Ausladen')) : '',
     t ? h('div', { class: 'row' },
       h('label', { class: 'f', style: { flexDirection: 'row', alignItems: 'center', gap: '6px' } }, 'Lade-Nr.',
         h('input', { type: 'number', min: 1, value: loadNo(c), style: { width: '70px' }, onchange: e => setOwnNo(c, +e.target.value) })),
@@ -528,10 +535,10 @@ function renderInsp() {
       h('button', { class: 'btn sm', title: 'Später laden', 'aria-label': 'Später laden', onclick: () => moveOrder(c, 1) }, '▼'),
       c.own ? h('button', { class: 'btn sm', onclick: () => { c.own = false; commit(); } }, 'Nummer wie alle „' + ty.name + '“')
         : h('span', { class: 'hint' }, groupCases(t, okey(c)).length > 1 ? `gilt für alle ${groupCases(t, okey(c)).length} „${ty.name}“ – eigene Zahl eintragen = nur diese Kiste` : '')) :
-      h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => rotate(c) }, '⟳ Drehen'),
+      h('div', { class: 'row' }, orientBtns(c),
         h('button', { class: 'btn sm solid', onclick: () => autoPlace(c) }, `In ${truck().name} laden`),
         h('span', { class: 'hint' }, 'oder ziehen / doppelt tippen')),
-    warns.length ? h('div', { class: 'warnbox' }, warns.map(w => h('div', {}, '⚠ ' + w))) : null);
+    warns.length ? h('div', { class: 'warnbox' }, warns.map(w => h('div', {}, '⚠ ' + w))) : '');
 }
 
 /* ---------- Panel ---------- */
@@ -561,7 +568,7 @@ function renderLibrary(pb) {
       const all = S.cases.filter(c => c.typeId === ty.id), loaded = all.filter(c => c.truckId).length;
       box.append(h('div', { class: 'ty' + (trayFilter === ty.id ? ' on' : ''), onclick: () => { trayFilter = trayFilter === ty.id ? 'all' : ty.id; render(); } },
         h('span', { class: 'dot', style: { background: ty.color || g.color } }),
-        h('span', { class: 'tn' }, ty.name, h('small', {}, `${fmt(ty.L)} × ${fmt(ty.W)} × ${fmt(ty.H)} mm` + (ty.content ? ' · ' + ty.content : ''))),
+        h('span', { class: 'tn' }, ty.name, h('small', {}, `${fmt(ty.L)} × ${fmt(ty.W)} × ${fmt(ty.H)} mm` + (ty.stack === false ? ' · nicht stapelbar' : '') + (ty.tip ? ' · kippbar' : '') + (ty.content ? ' · ' + ty.content : ''))),
         h('span', { class: 'cnt' }, loaded + ' / ' + all.length),
         h('button', { class: 'btn sm', 'aria-label': 'Kistentyp bearbeiten', onclick: e => { e.stopPropagation(); typeDialog(ty); } }, '✎')));
     }
@@ -581,8 +588,8 @@ function renderLibrary(pb) {
   const trayBox = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px', order: -1 } },
     h('div', { class: 'trayhd' }, h('h3', {}, 'Zu laden' + (ty ? ' · ' + ty.name : '') + ` (${list.length})`),
       ty ? h('button', { class: 'btn sm', onclick: () => { trayFilter = 'all'; render(); } }, 'Alle zeigen') : null),
-    tray, h('div', { class: 'hint' }, 'Gleicher Maßstab wie der Truck. Ziehen = laden · antippen = auswählen · doppelt tippen = an den sinnvollsten Platz · R = drehen · zurück in die Ablage ziehen = ausladen.'));
-  if (pilesShown) pb.prepend(h('div', { class: 'hint', style: { order: -1 } }, 'Noch nicht geladene Kisten liegen als Stapel neben dem Truck: ziehen = laden, doppelt klicken = an den sinnvollsten Platz, R = drehen.'));
+    tray, h('div', { class: 'hint' }, 'Gleicher Maßstab wie der Truck. Ziehen = laden · antippen = auswählen · doppelt tippen = an den sinnvollsten Platz · R = drehen · T = kippen · zurück in die Ablage ziehen = ausladen.'));
+  if (pilesShown) pb.prepend(h('div', { class: 'hint', style: { order: -1 } }, 'Noch nicht geladene Kisten liegen als Stapel neben dem Truck: ziehen = laden, doppelt klicken = an den sinnvollsten Platz, R = drehen, T = kippen.'));
   else pb.prepend(trayBox);
 }
 function renderList(pb) {
@@ -644,8 +651,20 @@ function addBar() {
   const b = { id: uid(), truckId: t.id, layer: lay, y: Math.min(t.L - BAR_T, Math.round(maxY)) };
   S.bars.push(b); sel = { kind: 'bar', id: b.id }; commit();
 }
-function rotate(c) {
-  c.rot = !c.rot;
+function orientBtns(c) {
+  const ty = typeOf(c), cur = orientName(c);
+  const b = (name, rot, tip) => h('button', { class: 'btn sm', 'aria-pressed': cur === name, onclick: () => setOrient(c, rot, tip) }, name[0].toUpperCase() + name.slice(1));
+  return h('div', { class: 'row', style: { gap: '4px' } }, b('quer', false, false), b('längs', true, false), ty.tip ? b(tipName(ty), !!c.rot, true) : null,
+    c.tip && ty.tip ? h('button', { class: 'btn sm', title: 'Hochkant drehen (R)', 'aria-label': 'Hochkant drehen', onclick: () => rotate(c) }, '⟳') : null);
+}
+function setOrient(c, rot, tip) {
+  const t = truckById(c.truckId), old = { rot: c.rot, tip: c.tip };
+  c.rot = rot; c.tip = tip;
+  if (t && dimsOf(c).H > t.H) { Object.assign(c, old); toast('Gekippt ist die Kiste zu hoch für diesen Laderaum.'); return; }
+  rotate(c, true);
+}
+function rotate(c, keep) {
+  if (!keep) c.rot = !c.rot;
   const t = truckById(c.truckId);
   if (t) { const f = fp(c); c.x = Math.max(0, Math.min(t.W - f.w, c.x)); c.y = Math.max(0, Math.min(t.L - f.d, c.y)); }
   commit();
@@ -666,8 +685,8 @@ function autoOrder(t) {
   t.order.sort((a, b) => best[a] - best[b]);
 }
 // erster freier Platz von der Stirnwand aus (in höheren Lagen nur eben und ausreichend gestützt, nichts Schweres auf Leichtes, unter der Decke)
-function findSpot(t, c, layer, rotOverride) {
-  const ty = typeOf(c), f = rotOverride == null ? fp(c) : (rotOverride ? { w: ty.W, d: ty.L } : { w: ty.L, d: ty.W });
+function findSpot(t, c, layer, rot = c.rot, tip = c.tip) {
+  const ty = typeOf(c), f = fpOf(c, rot, tip), hh = dimsOf(c, tip).H;
   if (f.w > t.W || f.d > t.L) return null;
   const rects = casesIn(t.id, layer).filter(o => o.id !== c.id).map(rectOf);
   barsIn(t.id, layer).forEach(b => rects.push({ x: 0, y: b.y, w: t.W, d: BAR_T }));
@@ -686,7 +705,7 @@ function findSpot(t, c, layer, rotOverride) {
       if (area < .6 * r.w * r.d) continue;
       const tops = under.map(o => stackInfo(o, memo).top), top = Math.max(...tops);
       if (top - Math.min(...tops) > 60) continue;
-      if (top + ty.H > t.H) continue;
+      if (top + hh > t.H) continue;
       const uk = Math.max(...under.map(o => +typeOf(o).kg || 0));
       if (ty.kg && uk && ty.kg > uk * 1.5) continue;
     }
@@ -697,10 +716,13 @@ function findSpot(t, c, layer, rotOverride) {
 // sinnvollster Platz über alle Lagen und beide Drehungen: möglichst weit vorn (Hinterkante), dann tiefere Lage
 function bestSpot(t, c, layers) {
   let best = null;
-  for (const layer of layers || Array.from({ length: t.layers }, (_, i) => i + 1)) for (const rot of [!!c.rot, !c.rot]) {
-    const s2 = findSpot(t, c, layer, rot); if (!s2) continue;
-    const sc = (s2.y + s2.d) * 10 + layer + (rot === !!c.rot ? 0 : .5);
-    if (!best || sc < best.sc) best = { ...s2, layer, rot, sc };
+  // Kippen nur bei kippbaren Kisten und mit Abschlag: aufrecht bleibt bevorzugt, außer gekippt passt sie deutlich weiter vorn hin
+  const tips = typeOf(c).tip ? [!!c.tip, !c.tip] : [false];
+  for (const layer of layers || Array.from({ length: t.layers }, (_, i) => i + 1)) for (const tip of tips) for (const rot of [!!c.rot, !c.rot]) {
+    if (dimsOf(c, tip).H > t.H) continue;
+    const s2 = findSpot(t, c, layer, rot, tip); if (!s2) continue;
+    const sc = (s2.y + s2.d) * 10 + layer + (rot === !!c.rot ? 0 : .5) + (tip ? 3000 : 0);
+    if (!best || sc < best.sc) best = { ...s2, layer, rot, tip, sc };
   }
   return best;
 }
@@ -709,7 +731,7 @@ function autoPlace(c) {
   const sp = bestSpot(t, c);
   if (!sp) { toast(`In ${t.name} ist kein passender Platz frei.`); return; }
   if (was && sp.layer === was.layer && sp.x === was.x && sp.y === was.y) { toast('Die Kiste steht schon am sinnvollsten Platz.'); return; }
-  c.rot = sp.rot; place(c, t, sp.x, sp.y, sp.layer); sel = { kind: 'case', id: c.id };
+  c.rot = sp.rot; c.tip = sp.tip; place(c, t, sp.x, sp.y, sp.layer); sel = { kind: 'case', id: c.id };
   if (sp.layer !== S.layer && t.layers > 1) { S.layer = sp.layer; toast(`Platz gefunden in Lage ${sp.layer}`); }
   commit();
 }
@@ -774,7 +796,7 @@ function suggestLoad(list, replan, bars) {
       if (bars && st.prevType && st.prevType !== c.typeId) addBar(t, st);
       const sp = bestSpot(t, c);
       if (sp) {
-        c.rot = sp.rot; place(c, t, sp.x, sp.y, sp.layer); st.prevType = c.typeId; placed++; done = true; ti = i;
+        c.rot = sp.rot; c.tip = sp.tip; place(c, t, sp.x, sp.y, sp.layer); st.prevType = c.typeId; placed++; done = true; ti = i;
         const ty = typeOf(c), kg = casesIn(t.id).reduce((s, o) => s + (+typeOf(o).kg || 0), 0);
         if (t.kg && kg > t.kg) { c.truckId = null; syncOrder(t); placed--; done = false; ti = i + 1; }
       }
@@ -928,7 +950,7 @@ function typeDialog(ty, groupId, special) {
   } }), v => {
     const L = +d.inputs.L.value, W = +d.inputs.W.value, H = +d.inputs.H.value;
     if (!(L > 0 && W > 0 && H > 0)) { alert('Bitte Länge, Breite und Höhe in mm eintragen.'); return false; }
-    Object.assign(ty, { name: v.name.trim() || 'Kiste', groupId: v.groupId, L, W, H, kg: +d.inputs.kg.value || 0, content: d.inputs.content.value.trim(), stack: d.inputs.stack.checked, color: d._color !== undefined ? d._color : ty.color });
+    Object.assign(ty, { name: v.name.trim() || 'Kiste', groupId: v.groupId, L, W, H, kg: +d.inputs.kg.value || 0, content: d.inputs.content.value.trim(), stack: d.inputs.stack.checked, tip: d.inputs.tip.checked, color: d._color !== undefined ? d._color : ty.color });
     if (isNew) { ty.id = uid(); S.types.push(ty); }
     syncCases(ty, Math.max(0, Math.min(200, +d.inputs.qty.value || 0)));
     trayFilter = ty.id; tab = 'kisten'; commit();
@@ -939,7 +961,8 @@ function typeDialog(ty, groupId, special) {
     const ci = h('input', { value: ty.content || '', placeholder: 'gleicher Inhalt aller Kisten dieser Art' }); inputs.content = ci;
     form.append(h('label', { class: 'f' }, 'Inhalt (optional)', ci));
     const st = h('input', { type: 'checkbox', checked: ty.stack !== false }); inputs.stack = st;
-    form.append(h('label', { class: 'chk' }, st, 'Stapelbar (darf etwas darauf stehen)'));
+    const tp = h('input', { type: 'checkbox', checked: !!ty.tip }); inputs.tip = tp;
+    form.append(h('div', { class: 'row', style: { gap: '18px' } }, h('label', { class: 'chk' }, st, 'Stapelbar (darf etwas darauf stehen)'), h('label', { class: 'chk' }, tp, 'Kippbar (darf auf die Seite gekippt werden)')));
     const palWrap = h('div', {});
     const drawPal = cur => { palWrap.innerHTML = ''; palWrap.append(h('span', { class: 'hint' }, 'Farbe (leer = Farbe der Kategorie)'), palette(cur, col => { d._color = col; drawPal(col); }, true)); };
     drawPal(ty.color); form.append(palWrap);
@@ -1101,7 +1124,7 @@ function listPages(doc, t) {
       doc.text(pt(`- Ladebalken (Lage ${r.bar.layer}, ${fmtM(r.bar.y)} ab Stirnwand) -`), 105, y, { align: 'center' }); y += 5.6; continue;
     }
     const c = r.c, ty = typeOf(c), no = loadNo(c);
-    const cells = [String(no), String(n - no + 1), (c.prio ? '! ' : '') + caseName(c), groupOf(ty).name, `${fmt(ty.L)} x ${fmt(ty.W)} x ${fmt(ty.H)}`, ty.kg ? fmt(ty.kg) : '', String(c.layer), caseContent(c)];
+    const cells = [String(no), String(n - no + 1), (c.prio ? '! ' : '') + caseName(c), groupOf(ty).name, `${fmt(ty.L)} x ${fmt(ty.W)} x ${fmt(ty.H)}` + (c.tip && ty.tip ? ' ' + tipName(ty) : ''), ty.kg ? fmt(ty.kg) : '', String(c.layer), caseContent(c)];
     doc.setFontSize(8);
     const wrapped = cells.map((v, i) => doc.splitTextToSize(pt(v), cols[i][1] - 2));
     const lh = Math.max(...wrapped.map(w => w.length)) * 3.4 + 2;
@@ -1160,7 +1183,7 @@ function label(doc, c, t, x, y, w, hgt, f) {
   if (content) { doc.setFont('helvetica', 'normal'); doc.setFontSize(10 * f); const ct = doc.splitTextToSize(pt(content), bw - 8).slice(0, 4); doc.text(ct, bx + bw / 2, yy + 1, { align: 'center' }); }
   if (c.prio) { const ph = 9 * f; doc.setFillColor(205, 30, 36); doc.rect(bx, by + bh - 9 * f - ph, bw, ph, 'F'); doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(11 * f); doc.text('ZUERST BENOETIGT', bx + bw / 2, by + bh - 9 * f - ph * .3, { align: 'center' }); }
   doc.setTextColor(60); doc.setFont('helvetica', 'normal'); doc.setFontSize(8 * f);
-  doc.text(pt(`${fmt(ty.L)} x ${fmt(ty.W)} x ${fmt(ty.H)} mm` + (ty.kg ? ` · ${fmt(ty.kg)} kg` : '') + (S.project ? ` · ${S.project}` : '')), bx + bw / 2, by + bh - 3 * f, { align: 'center' });
+  doc.text(pt(`${fmt(ty.L)} x ${fmt(ty.W)} x ${fmt(ty.H)} mm` + (c.tip && ty.tip ? ' · ' + tipName(ty).toUpperCase() : '') + (ty.kg ? ` · ${fmt(ty.kg)} kg` : '') + (S.project ? ` · ${S.project}` : '')), bx + bw / 2, by + bh - 3 * f, { align: 'center' });
 }
 
 /* ---------- Start ---------- */
@@ -1174,6 +1197,7 @@ document.addEventListener('keydown', e => {
   const c = sel?.kind === 'case' && S.cases.find(x => x.id === sel.id);
   if (e.key === 'Escape') { sel = null; render(); }
   else if (c && (e.key === 'r' || e.key === 'R')) rotate(c);
+  else if (c && (e.key === 't' || e.key === 'T')) { if (typeOf(c).tip) setOrient(c, c.rot, !c.tip); else toast('Diese Kiste ist nicht als kippbar markiert.'); }
   else if (sel && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); if (c) { if (c.truckId) unplace(c); } else { S.bars = S.bars.filter(b => b.id !== sel.id); sel = null; commit(); } }
 });
 let rzT; window.addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(render, 80); });
