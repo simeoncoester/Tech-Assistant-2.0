@@ -69,6 +69,8 @@ h3{font:600 15px 'Barlow Condensed',sans-serif;letter-spacing:.05em;text-transfo
 .cs.punder{pointer-events:none;filter:brightness(.7)}
 .plab{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);white-space:nowrap}
 .plab b{color:var(--text)}
+.plab .pall{min-height:26px;padding:2px 8px;font-size:12px;margin-left:4px}
+.plab .pfmt{font-size:11px;border:1px solid var(--line);border-radius:6px;padding:0 5px}
 .stage{position:relative;margin:0;padding:30px 20px 30px 48px;width:max-content}
 .lbl-front,.lbl-door{position:absolute;left:0;right:0;padding-left:28px;white-space:nowrap;text-align:center;font:600 12px 'Barlow Condensed';letter-spacing:.12em;color:var(--muted);text-transform:uppercase}
 .lbl-front{top:8px}.lbl-door{bottom:8px}
@@ -528,7 +530,9 @@ function pilesEl(maxW) {
     const el = h('div', { class: 'cs' + (sel?.id === top.id ? ' sel' : '') + (top.prio ? ' prio' : ''), 'data-id': top.id, style: { left: 0, top: 0 } });
     caseFace(el, top, f.w, f.d); el.addEventListener('pointerdown', e => dragCase(e, top));
     stack.append(el);
-    grid.append(h('div', { class: 'pile' }, stack, h('div', { class: 'plab' }, h('span', { class: 'dot', style: { background: caseColor(top) } }), ty.name, h('b', {}, ' × ' + n))));
+    grid.append(h('div', { class: 'pile' }, stack, h('div', { class: 'plab' }, h('span', { class: 'dot', style: { background: caseColor(top) } }), ty.name, h('b', {}, ' × ' + n),
+      ty.pref ? h('span', { class: 'pfmt' }, orientName(top)) : '',
+      n > 1 ? h('button', { class: 'btn sm pall', title: `Alle ${n} in ${truck().name} laden`, onclick: () => loadAll(ty) }, 'Alle laden') : '')));
   }
   box.append(any ? grid : h('div', { class: 'empty' }, S.types.length ? 'Alles geladen ✓' : 'Kistentypen rechts anlegen – sie erscheinen hier als Stapel.'));
   return box;
@@ -578,7 +582,8 @@ function renderInsp() {
         : h('span', { class: 'hint' }, groupCases(t, okey(c)).length > 1 ? `gilt für alle ${groupCases(t, okey(c)).length} „${ty.name}“ – eigene Zahl eintragen = nur diese Kiste` : '')) :
       h('div', { class: 'row' }, orientBtns(c),
         h('button', { class: 'btn sm solid', onclick: () => autoPlace(c) }, `In ${truck().name} laden`),
-        h('span', { class: 'hint' }, 'oder ziehen / doppelt tippen')),
+        (() => { const n = S.cases.filter(o => o.typeId === c.typeId && !o.truckId).length; return n > 1 ? h('button', { class: 'btn sm solid', onclick: () => loadAll(ty) }, `Alle ${n} laden`) : ''; })(),
+        h('span', { class: 'hint' }, 'Format gilt für den ganzen Stapel · oder ziehen / doppelt tippen')),
     warns.length ? h('div', { class: 'warnbox' }, warns.map(w => h('div', {}, '⚠ ' + w))) : '');
 }
 
@@ -704,7 +709,13 @@ function orientBtns(c) {
   return h('div', { class: 'row', style: { gap: '4px' } }, b('quer', false, false), b('längs', true, false), ty.tip ? b(tipName(ty), !!c.rot, true) : null,
     c.tip && ty.tip ? h('button', { class: 'btn sm', title: 'Hochkant drehen (R)', 'aria-label': 'Hochkant drehen', onclick: () => rotate(c) }, '⟳') : null);
 }
+const applyPref = c => { const p = typeOf(c).pref; if (p) { c.rot = !!p.rot; c.tip = !!p.tip; } };
 function setOrient(c, rot, tip) {
+  if (!c.truckId) { // Kiste im Stapel: Format für alle ungeladenen Kisten dieses Typs übernehmen und für das Laden merken
+    const ty = typeOf(c); ty.pref = { rot, tip };
+    S.cases.filter(o => o.typeId === c.typeId && !o.truckId).forEach(applyPref);
+    commit(); return;
+  }
   const t = truckById(c.truckId), old = { rot: c.rot, tip: c.tip };
   c.rot = rot; c.tip = tip;
   if (t && dimsOf(c).H > t.H) { Object.assign(c, old); toast('Gekippt ist die Kiste zu hoch für diesen Laderaum.'); return; }
@@ -716,7 +727,7 @@ function rotate(c, keep) {
   if (t) { const f = fp(c); c.x = Math.max(0, Math.min(t.W - f.w, c.x)); c.y = Math.max(0, Math.min(t.L - f.d, c.y)); }
   commit();
 }
-function unplace(c) { const t = truckById(c.truckId); c.truckId = null; if (t) syncOrder(t); commit(); }
+function unplace(c) { const t = truckById(c.truckId); c.truckId = null; applyPref(c); if (t) syncOrder(t); commit(); }
 function moveOrder(c, d) { const t = truckById(c.truckId); if (!t) return; syncOrder(t); const i = t.order.indexOf(okey(c)), j = i + d; if (i < 0 || j < 0 || j >= t.order.length) return; [t.order[i], t.order[j]] = [t.order[j], t.order[i]]; commit(); }
 function setOwnNo(c, n) {
   const t = truckById(c.truckId); if (!t) return;
@@ -765,11 +776,11 @@ function findSpot(t, c, layer, rot = c.rot, tip = c.tip) {
   return null;
 }
 // sinnvollster Platz über alle Lagen und beide Drehungen: möglichst weit vorn (Hinterkante), dann tiefere Lage
-function bestSpot(t, c, layers, tierFirst) {
+function bestSpot(t, c, layers, tierFirst, fixed = !!typeOf(c).pref) {
   let best = null; const lh = lhOf(t), memo = new Map();
   // Kippen nur bei kippbaren Kisten und mit Abschlag: aufrecht bleibt bevorzugt, außer gekippt passt sie deutlich weiter vorn hin
-  const tips = typeOf(c).tip ? [!!c.tip, !c.tip] : [false];
-  for (const layer of layers || Array.from({ length: t.layers }, (_, i) => i + 1)) for (const tip of tips) for (const rot of [!!c.rot, !c.rot]) {
+  const tips = fixed ? [!!c.tip && !!typeOf(c).tip] : typeOf(c).tip ? [!!c.tip, !c.tip] : [false];
+  for (const layer of layers || Array.from({ length: t.layers }, (_, i) => i + 1)) for (const tip of tips) for (const rot of fixed ? [!!c.rot] : [!!c.rot, !c.rot]) {
     if (dimsOf(c, tip).H > t.H) continue;
     const s2 = findSpot(t, c, layer, rot, tip); if (!s2) continue;
     let sc = (s2.y + s2.d) * 10 + layer + (rot === !!c.rot ? 0 : .5) + ((tipPref && typeOf(c).tip ? !tip : tip) ? 3000 : 0);
@@ -785,11 +796,23 @@ function bestSpot(t, c, layers, tierFirst) {
 function autoPlace(c) {
   const t = truck(), was = c.truckId === t.id ? { x: c.x, y: c.y, layer: c.layer, rot: c.rot } : null;
   const sp = bestSpot(t, c, null, true);
-  if (!sp) { toast(`In ${t.name} ist kein passender Platz frei.`); return; }
+  if (!sp) { toast(`In ${t.name} ist kein passender Platz frei` + (typeOf(c).pref ? ` (im gewählten Format ${orientName(c)}).` : '.')); return; }
   if (was && sp.layer === was.layer && sp.x === was.x && sp.y === was.y) { toast('Die Kiste steht schon am sinnvollsten Platz.'); return; }
   c.rot = sp.rot; c.tip = sp.tip; place(c, t, sp.x, sp.y, sp.layer); sel = { kind: 'case', id: c.id };
   if (sp.layer !== S.layer && t.layers > 1) { S.layer = sp.layer; toast(`Platz gefunden in Ebene ${sp.layer}`); }
   commit();
+}
+function loadAll(ty) {
+  const t = truck(), list = S.cases.filter(c => c.typeId === ty.id && !c.truckId).sort((a, b) => a.idx - b.idx);
+  let n = 0, layerMax = 1;
+  for (const c of list) {
+    applyPref(c);
+    const sp = bestSpot(t, c, null, true); if (!sp) break;
+    c.rot = sp.rot; c.tip = sp.tip; place(c, t, sp.x, sp.y, sp.layer); n++; layerMax = Math.max(layerMax, sp.layer);
+  }
+  sel = null; commit();
+  const kg = casesIn(t.id).reduce((s, c) => s + (+typeOf(c).kg || 0), 0);
+  toast(`${n} von ${list.length} „${ty.name}“ geladen` + (ty.pref ? ` (${orientName(list[0])})` : '') + (n < list.length ? ` · für ${list.length - n} ist in ${t.name} kein Platz mehr.` : '') + (t.kg && kg > t.kg ? ' · Achtung: Nutzlast überschritten.' : ''));
 }
 function place(c, t, x, y, layer) {
   const old = truckById(c.truckId);
@@ -862,6 +885,7 @@ function suggestLoad(list, replan, bars) {
 function planRun(list, replan, bars) {
   if (replan) for (const t of list) { casesIn(t.id).forEach(c => { c.truckId = null; }); S.bars = S.bars.filter(b => b.truckId !== t.id); t.order = []; }
   const todo = S.cases.filter(c => !c.truckId);
+  todo.forEach(applyPref);
   // „Zuerst benötigt“ kommt an die Türen: hat der Typ auch andere Kisten, bekommt die Kiste eine eigene (letzte) Nummer
   for (const c of todo) if (c.prio && S.cases.some(o => o.typeId === c.typeId && !o.prio)) c.own = true;
   if (!todo.length) { toast('Es gibt keine Kisten zum Laden.'); return null; }
@@ -1072,7 +1096,7 @@ function typeDialog(ty, groupId, special) {
 function syncCases(ty, qty) {
   const mine = S.cases.filter(c => c.typeId === ty.id);
   let next = mine.reduce((m, c) => Math.max(m, c.idx), 0) + 1;
-  for (let i = mine.length; i < qty; i++) S.cases.push({ id: uid(), typeId: ty.id, idx: next++, truckId: null, x: 0, y: 0, layer: 1, rot: false });
+  for (let i = mine.length; i < qty; i++) S.cases.push({ id: uid(), typeId: ty.id, idx: next++, truckId: null, x: 0, y: 0, layer: 1, rot: !!ty.pref?.rot, tip: !!ty.pref?.tip });
   if (mine.length > qty) {
     const drop = mine.slice().sort((a, b) => (!!a.truckId - !!b.truckId) || b.idx - a.idx).slice(0, mine.length - qty);
     drop.forEach(c => { const t = truckById(c.truckId); if (t) t.order = t.order.filter(id => id !== c.id); });
