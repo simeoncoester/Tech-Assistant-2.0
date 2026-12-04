@@ -58,8 +58,19 @@ h3{font:600 15px 'Barlow Condensed',sans-serif;letter-spacing:.05em;text-transfo
 .layers{display:flex;gap:4px;flex-wrap:wrap}
 
 /* truck */
-.stage{position:relative;margin:0 auto;padding:30px 20px 30px 48px;width:max-content}
-.lbl-front,.lbl-door{position:absolute;left:48px;right:20px;text-align:center;font:600 12px 'Barlow Condensed';letter-spacing:.12em;color:var(--muted);text-transform:uppercase}
+.stagerow{display:flex;gap:28px;align-items:flex-start;justify-content:center;width:max-content;min-width:100%}
+.piles{padding:30px 14px 20px 0;display:flex;flex-direction:column;gap:10px;border-radius:12px}
+.piles.hot{background:rgba(77,163,255,.08);outline:1px dashed var(--accent)}
+.pileshd{font:600 12px 'Barlow Condensed';letter-spacing:.12em;color:var(--muted);text-transform:uppercase}
+.pgrid{display:flex;flex-wrap:wrap;gap:16px 18px;align-items:flex-end}
+.pile{display:flex;flex-direction:column;gap:4px;max-width:100%}
+.pstack{position:relative}
+.pstack .cs{position:absolute}
+.cs.punder{pointer-events:none;filter:brightness(.7)}
+.plab{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);white-space:nowrap}
+.plab b{color:var(--text)}
+.stage{position:relative;margin:0;padding:30px 20px 30px 48px;width:max-content}
+.lbl-front,.lbl-door{position:absolute;left:0;right:0;padding-left:28px;white-space:nowrap;text-align:center;font:600 12px 'Barlow Condensed';letter-spacing:.12em;color:var(--muted);text-transform:uppercase}
 .lbl-front{top:8px}.lbl-door{bottom:8px}
 .floor{position:relative;background:#151c29;outline:3px solid #5d6b82;outline-offset:0;box-shadow:0 0 0 6px rgba(0,0,0,.35),0 10px 30px rgba(0,0,0,.5)}
 .floor::before{content:'';position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.05) 1px,transparent 1px);background-size:var(--g) var(--g);pointer-events:none}
@@ -159,6 +170,7 @@ h3{font:600 15px 'Barlow Condensed',sans-serif;letter-spacing:.05em;text-transfo
   <input class="proj" id="proj" aria-label="Projektname" placeholder="Projektname">
   <span class="sp"></span>
   <button class="btn sm" id="bFile">Projekt ▾</button>
+  <button class="btn sm solid" id="bSug">Truckload-Vorschlag</button>
   <button class="btn sm solid" id="bPdf">PDF Ladeplan</button>
   <button class="btn sm solid" id="bLbl">Labels drucken</button>
 </header>
@@ -244,20 +256,21 @@ function freshState() {
 let S;
 try { S = JSON.parse(localStorage.getItem(KEY)); } catch { S = null; }
 if (!S || !S.trucks) S = freshState();
-normalize();
 function normalize() {
   S.trucks ||= []; if (!S.trucks.length) S.trucks.push(freshTruck(1));
   S.trucks.forEach(t => { t.order ||= []; t.layers ||= 1; });
   S.groups ||= []; S.types ||= []; S.cases ||= []; S.bars ||= [];
   if (!S.trucks.some(t => t.id === S.active)) S.active = S.trucks[0].id;
   S.zoom ||= 1; S.layer ||= 1;
+  S.trucks.forEach(t => { t.order = [...new Set(t.order.map(k => k.includes(':') ? k : (S.cases.find(c => c.id === k) ? okey(S.cases.find(c => c.id === k)) : null)).filter(Boolean))]; syncOrder(t); });
 }
 let saveT;
 function save() { clearTimeout(saveT); saveT = setTimeout(() => localStorage.setItem(KEY, JSON.stringify(S)), 150); }
 let sel = null;            // { kind: 'case'|'bar', id }
 let tab = 'kisten';
 let trayFilter = 'all';    // 'all' | typeId
-let k = .05;               // px pro mm (gemeinsamer Maßstab für Truck und Kisten)
+let k = .05;
+let pilesShown = false;     // Stapel neben dem Truck sichtbar (Laptop/Tablet quer)               // px pro mm (gemeinsamer Maßstab für Truck und Kisten)
 
 /* ---------- Helfer ---------- */
 const $ = s => document.querySelector(s);
@@ -324,6 +337,7 @@ function warningsOf(c, memo) {
 
 /* ---------- Render ---------- */
 function render() {
+  S.trucks.forEach(syncOrder);
   $('#proj').value = S.project || '';
   renderBar(); renderTrucks(); renderStage(); renderStats(); renderInsp(); renderTabs(); renderPanel();
 }
@@ -367,7 +381,8 @@ function renderStage() {
   const t = truck(), wrap = $('#stagewrap');
   const keepScroll = [wrap.scrollLeft, wrap.scrollTop];
   wrap.innerHTML = '';
-  const availH = Math.max(200, wrap.clientHeight - 64), availW = Math.max(120, wrap.clientWidth - 76);
+  const showPiles = pilesShown = wrap.clientWidth >= 520;
+  const availH = Math.max(200, wrap.clientHeight - 64), availW = Math.max(120, (wrap.clientWidth - 76) * (showPiles ? .42 : 1));
   k = Math.min(availH / t.L, availW / t.W) * S.zoom;
   const stage = h('div', { class: 'stage' });
   const floor = h('div', { class: 'floor', id: 'floor', style: { width: t.W * k + 'px', height: t.L * k + 'px', '--g': 500 * k + 'px' } });
@@ -385,7 +400,9 @@ function renderStage() {
   for (const b of barsIn(t.id, S.layer)) floor.append(barEl(b));
   floor.addEventListener('pointerdown', e => { if (e.target === floor) { sel = null; render(); } });
   stage.append(h('div', { class: 'lbl-front' }, '▲ Front / Stirnwand'), floor, h('div', { class: 'lbl-door' }, 'Ladetüren ▼'));
-  wrap.append(stage);
+  const row = h('div', { class: 'stagerow' }, stage);
+  if (showPiles) row.append(pilesEl(wrap.clientWidth - t.W * k - 110));
+  wrap.append(row);
   [wrap.scrollLeft, wrap.scrollTop] = keepScroll;
 }
 function caseFace(el, c, w, d) {
@@ -437,7 +454,37 @@ function renderStats() {
       h('button', { class: 'btn sm', 'aria-label': 'Vergrößern', onclick: () => { S.zoom = Math.min(5, S.zoom * 1.25); commit(); } }, '+'),
       h('span', {}, `Maßstab ≈ 1:${fmt(Math.round(96 / 25.4 / k / 5) * 5)}`)));
 }
-function loadNo(c) { const t = truckById(c.truckId); if (!t) return 0; const i = t.order.indexOf(c.id); return i < 0 ? 0 : i + 1; }
+// Ladereihenfolge in Gruppen: alle Kisten eines Typs teilen sich eine Nummer ('t:<typ>'), außer einer Kiste wurde von Hand eine eigene gegeben ('c:<kiste>')
+const okey = c => c.own ? 'c:' + c.id : 't:' + c.typeId;
+function syncOrder(t) {
+  const keys = []; for (const c of casesIn(t.id)) { const k = okey(c); if (!keys.includes(k)) keys.push(k); }
+  t.order = t.order.filter(k => keys.includes(k));
+  for (const k of keys) if (!t.order.includes(k)) t.order.push(k);
+}
+function loadNo(c) { const t = truckById(c.truckId); if (!t) return 0; const i = t.order.indexOf(okey(c)); return i < 0 ? 0 : i + 1; }
+const groupCases = (t, key) => casesIn(t.id).filter(c => okey(c) === key);
+
+// noch nicht geladene Kisten als sortierte Haufen neben dem Truck (je Kistentyp ein Stapel, oberste Kiste ziehbar)
+function pilesEl(maxW) {
+  const box = h('div', { class: 'piles', 'data-drop': 1, style: { maxWidth: Math.max(180, maxW) + 'px' } });
+  box.append(h('div', { class: 'pileshd' }, 'Zu laden'));
+  const gi = g => S.groups.findIndex(x => x.id === g);
+  const types = S.types.slice().sort((a, b) => (gi(a.groupId) - gi(b.groupId)) || a.name.localeCompare(b.name, 'de'));
+  let any = false; const grid = h('div', { class: 'pgrid' });
+  for (const ty of types) {
+    const list = S.cases.filter(c => c.typeId === ty.id && !c.truckId); if (!list.length) continue;
+    any = true;
+    const top = list[0], f = fp(top), n = list.length, shown = Math.min(n, 4), off = 5;
+    const stack = h('div', { class: 'pstack', style: { width: f.w * k + (shown - 1) * off + 'px', height: f.d * k + (shown - 1) * off + 'px' } });
+    for (let i = shown - 1; i >= 1; i--) { const u = h('div', { class: 'cs punder' }); caseFace(u, top, f.w, f.d); u.innerHTML = ''; u.style.left = i * off + 'px'; u.style.top = i * off + 'px'; stack.append(u); }
+    const el = h('div', { class: 'cs' + (sel?.id === top.id ? ' sel' : '') + (top.prio ? ' prio' : ''), 'data-id': top.id, style: { left: 0, top: 0 } });
+    caseFace(el, top, f.w, f.d); el.addEventListener('pointerdown', e => dragCase(e, top));
+    stack.append(el);
+    grid.append(h('div', { class: 'pile' }, stack, h('div', { class: 'plab' }, h('span', { class: 'dot', style: { background: caseColor(top) } }), ty.name, h('b', {}, ' × ' + n))));
+  }
+  box.append(any ? grid : h('div', { class: 'empty' }, S.types.length ? 'Alles geladen ✓' : 'Kistentypen rechts anlegen – sie erscheinen hier als Stapel.'));
+  return box;
+}
 
 /* ---------- Inspector ---------- */
 function palette(cur, onPick, withDefault) {
@@ -472,12 +519,18 @@ function renderInsp() {
     t ? h('div', { class: 'row' },
       h('button', { class: 'btn sm', onclick: () => rotate(c) }, '⟳ Drehen'),
       t.layers > 1 ? h('select', { 'aria-label': 'Lage', onchange: e => { c.layer = +e.target.value; S.layer = c.layer; commit(); } }, Array.from({ length: t.layers }, (_, i) => h('option', { value: i + 1, selected: c.layer === i + 1 }, 'Lage ' + (i + 1)))) : null,
-      h('button', { class: 'btn sm', title: 'Früher laden', onclick: () => moveOrder(c, -1) }, '▲'),
-      h('button', { class: 'btn sm', title: 'Später laden', onclick: () => moveOrder(c, 1) }, '▼'),
-      h('button', { class: 'btn sm danger', onclick: () => unplace(c) }, 'Ausladen')) :
+      h('button', { class: 'btn sm', onclick: () => autoPlace(c) }, 'Sinnvoller Platz'),
+      h('button', { class: 'btn sm danger', onclick: () => unplace(c) }, 'Ausladen')) : null,
+    t ? h('div', { class: 'row' },
+      h('label', { class: 'f', style: { flexDirection: 'row', alignItems: 'center', gap: '6px' } }, 'Lade-Nr.',
+        h('input', { type: 'number', min: 1, value: loadNo(c), style: { width: '70px' }, onchange: e => setOwnNo(c, +e.target.value) })),
+      h('button', { class: 'btn sm', title: 'Früher laden', 'aria-label': 'Früher laden', onclick: () => moveOrder(c, -1) }, '▲'),
+      h('button', { class: 'btn sm', title: 'Später laden', 'aria-label': 'Später laden', onclick: () => moveOrder(c, 1) }, '▼'),
+      c.own ? h('button', { class: 'btn sm', onclick: () => { c.own = false; commit(); } }, 'Nummer wie alle „' + ty.name + '“')
+        : h('span', { class: 'hint' }, groupCases(t, okey(c)).length > 1 ? `gilt für alle ${groupCases(t, okey(c)).length} „${ty.name}“ – eigene Zahl eintragen = nur diese Kiste` : '')) :
       h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => rotate(c) }, '⟳ Drehen'),
-        h('button', { class: 'btn sm solid', onclick: () => autoPlace(c) }, `In ${truck().name} laden` + (truck().layers > 1 ? ` (Lage ${S.layer})` : '')),
-        h('span', { class: 'hint' }, 'oder in den Truck ziehen')),
+        h('button', { class: 'btn sm solid', onclick: () => autoPlace(c) }, `In ${truck().name} laden`),
+        h('span', { class: 'hint' }, 'oder ziehen / doppelt tippen')),
     warns.length ? h('div', { class: 'warnbox' }, warns.map(w => h('div', {}, '⚠ ' + w))) : null);
 }
 
@@ -517,7 +570,7 @@ function renderLibrary(pb) {
   // Ablage mit den noch nicht geladenen Kisten, im selben Maßstab wie der Truck
   const ty = S.types.find(t => t.id === trayFilter);
   const list = S.cases.filter(c => !c.truckId && (!ty || c.typeId === ty.id));
-  const tray = h('div', { class: 'tray', id: 'tray' });
+  const tray = h('div', { class: 'tray', id: 'tray', 'data-drop': 1 });
   if (!list.length) tray.append(h('div', { class: 'empty' }, S.types.length ? (ty ? 'Alle Kisten dieses Typs sind geladen.' : 'Alle Kisten sind geladen.') : 'Lege oben einen Kistentyp an – die Kisten erscheinen dann hier und lassen sich in den Truck ziehen.'));
   for (const c of list) {
     const f = fp(c), el = h('div', { class: 'cs' + (sel?.id === c.id ? ' sel' : '') + (c.prio ? ' prio' : ''), 'data-id': c.id });
@@ -528,29 +581,32 @@ function renderLibrary(pb) {
   const trayBox = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px', order: -1 } },
     h('div', { class: 'trayhd' }, h('h3', {}, 'Zu laden' + (ty ? ' · ' + ty.name : '') + ` (${list.length})`),
       ty ? h('button', { class: 'btn sm', onclick: () => { trayFilter = 'all'; render(); } }, 'Alle zeigen') : null),
-    tray, h('div', { class: 'hint' }, 'Gleicher Maßstab wie der Truck. Ziehen = laden · antippen = auswählen · doppelt tippen = drehen · zurück in die Ablage ziehen = ausladen.'));
-  pb.prepend(trayBox);
+    tray, h('div', { class: 'hint' }, 'Gleicher Maßstab wie der Truck. Ziehen = laden · antippen = auswählen · doppelt tippen = an den sinnvollsten Platz · R = drehen · zurück in die Ablage ziehen = ausladen.'));
+  if (pilesShown) pb.prepend(h('div', { class: 'hint', style: { order: -1 } }, 'Noch nicht geladene Kisten liegen als Stapel neben dem Truck: ziehen = laden, doppelt klicken = an den sinnvollsten Platz, R = drehen.'));
+  else pb.prepend(trayBox);
 }
 function renderList(pb) {
   const t = truck();
   pb.append(h('div', { class: 'row' },
     h('button', { class: 'btn sm', onclick: () => { autoOrder(t); commit(); toast('Nach Position nummeriert'); } }, 'Nach Position nummerieren'),
-    h('span', { class: 'hint' }, 'Lade-Nr. 1 kommt zuerst hinein (an die Stirnwand), die letzte Nummer zuletzt an die Türen.')));
-  const rows = orderedRows(t);
-  if (!rows.length) pb.append(h('div', { class: 'empty' }, 'Dieser Truck ist noch leer.'));
-  for (const r of rows) {
-    if (r.bar) { pb.append(h('div', { class: 'll barrow', onclick: () => { sel = { kind: 'bar', id: r.bar.id }; S.layer = r.bar.layer; render(); } }, h('span', { class: 'no' }, '—'), h('span', { class: 't' }, 'Ladebalken ', h('small', {}, `Lage ${r.bar.layer} · ${fmtM(r.bar.y)}`)))); continue; }
-    const c = r.c, n = loadNo(c);
-    pb.append(h('div', { class: 'll' + (sel?.id === c.id ? ' on' : ''), onclick: () => { sel = { kind: 'case', id: c.id }; S.layer = c.layer; render(); } },
+    h('span', { class: 'hint' }, 'Kisten eines Typs haben eine gemeinsame Nummer. Nr. 1 kommt zuerst hinein (an die Stirnwand), die letzte zuletzt an die Türen.')));
+  if (!t.order.length) pb.append(h('div', { class: 'empty' }, 'Dieser Truck ist noch leer.'));
+  const barAfter = (t, b) => { let at = 0; t.order.forEach((key, i) => { if (groupCases(t, key).some(x => x.layer === b.layer && x.y + fp(x).d / 2 < b.y)) at = i; }); return at; };
+  t.order.forEach((key, i) => {
+    const cs = groupCases(t, key); if (!cs.length) return;
+    const c = cs[0], ty = typeOf(c), n = i + 1, layers = [...new Set(cs.map(x => x.layer))].sort().join('/');
+    const bars = barsIn(t.id).filter(b => barAfter(t, b) === i).sort((p, q) => p.y - q.y);
+    pb.append(h('div', { class: 'll' + (cs.some(x => sel?.id === x.id) ? ' on' : ''), onclick: () => { sel = { kind: 'case', id: c.id }; S.layer = c.layer; render(); } },
       h('span', { class: 'no' }, n), h('span', { class: 'dot', style: { background: caseColor(c) } }),
-      h('span', { class: 't' }, (c.prio ? '❗ ' : '') + caseName(c), ' ', h('small', {}, `Lage ${c.layer} · entladen als ${t.order.length - n + 1}.`)),
+      h('span', { class: 't' }, (cs.some(x => x.prio) ? '❗ ' : '') + (key.startsWith('c:') ? caseName(c) : ty.name + (cs.length > 1 ? ` × ${cs.length}` : '')), ' ', h('small', {}, `Lage ${layers} · entladen als ${t.order.length - n + 1}.`)),
       h('button', { class: 'btn sm', 'aria-label': 'Früher laden', onclick: e => { e.stopPropagation(); moveOrder(c, -1); } }, '▲'),
       h('button', { class: 'btn sm', 'aria-label': 'Später laden', onclick: e => { e.stopPropagation(); moveOrder(c, 1); } }, '▼')));
-  }
+    for (const b of bars) pb.append(h('div', { class: 'll barrow', onclick: () => { sel = { kind: 'bar', id: b.id }; S.layer = b.layer; render(); } }, h('span', { class: 'no' }, '—'), h('span', { class: 't' }, 'Ladebalken ', h('small', {}, `Lage ${b.layer} · ${fmtM(b.y)}`))));
+  });
 }
 // Ladereihenfolge inkl. Ladebalken (ein Balken kommt nach der letzten Kiste vor ihm)
 function orderedRows(t) {
-  const cs = t.order.map(id => S.cases.find(c => c.id === id)).filter(Boolean);
+  const cs = casesIn(t.id).sort((a, b) => (loadNo(a) - loadNo(b)) || (a.layer - b.layer) || (a.y - b.y) || (a.x - b.x));
   const rows = cs.map(c => ({ c }));
   const bars = barsIn(t.id).slice().sort((a, b) => a.y - b.y);
   for (const b of bars) {
@@ -594,50 +650,150 @@ function rotate(c) {
   if (t) { const f = fp(c); c.x = Math.max(0, Math.min(t.W - f.w, c.x)); c.y = Math.max(0, Math.min(t.L - f.d, c.y)); }
   commit();
 }
-function unplace(c) { const t = truckById(c.truckId); if (t) t.order = t.order.filter(id => id !== c.id); c.truckId = null; commit(); }
-function moveOrder(c, d) { const t = truckById(c.truckId); if (!t) return; const i = t.order.indexOf(c.id), j = i + d; if (j < 0 || j >= t.order.length) return; [t.order[i], t.order[j]] = [t.order[j], t.order[i]]; commit(); }
-function autoOrder(t) {
-  // von der Stirnwand nach hinten, innerhalb eines Stapels von unten nach oben, dann von links nach rechts
-  const cs = casesIn(t.id);
-  cs.sort((a, b) => (Math.floor(a.y / 250) - Math.floor(b.y / 250)) || (a.layer - b.layer) || (a.x - b.x));
-  t.order = cs.map(c => c.id);
+function unplace(c) { const t = truckById(c.truckId); c.truckId = null; if (t) syncOrder(t); commit(); }
+function moveOrder(c, d) { const t = truckById(c.truckId); if (!t) return; syncOrder(t); const i = t.order.indexOf(okey(c)), j = i + d; if (i < 0 || j < 0 || j >= t.order.length) return; [t.order[i], t.order[j]] = [t.order[j], t.order[i]]; commit(); }
+function setOwnNo(c, n) {
+  const t = truckById(c.truckId); if (!t) return;
+  c.own = true; syncOrder(t);
+  const k = okey(c); t.order = t.order.filter(x => x !== k);
+  t.order.splice(Math.max(0, Math.min(t.order.length, (n || 1) - 1)), 0, k); commit();
 }
-// erster freier Platz von der Stirnwand aus (in höheren Lagen nur auf Kisten und unter der Decke)
-function findSpot(t, c, layer) {
-  const f = fp(c), rects = casesIn(t.id, layer).filter(o => o.id !== c.id).map(rectOf);
+function autoOrder(t) {
+  // von der Stirnwand nach hinten, innerhalb eines Stapels von unten nach oben; eine Gruppe (Kistentyp) zählt ab ihrer vordersten Kiste
+  syncOrder(t);
+  const score = c => Math.floor(c.y / 250) * 10 + c.layer;
+  const best = {}; for (const c of casesIn(t.id)) { const k = okey(c); best[k] = Math.min(best[k] ?? 1e12, score(c) + c.x / 1e5); }
+  t.order.sort((a, b) => best[a] - best[b]);
+}
+// erster freier Platz von der Stirnwand aus (in höheren Lagen nur eben und ausreichend gestützt, nichts Schweres auf Leichtes, unter der Decke)
+function findSpot(t, c, layer, rotOverride) {
+  const ty = typeOf(c), f = rotOverride == null ? fp(c) : (rotOverride ? { w: ty.W, d: ty.L } : { w: ty.L, d: ty.W });
+  if (f.w > t.W || f.d > t.L) return null;
+  const rects = casesIn(t.id, layer).filter(o => o.id !== c.id).map(rectOf);
   barsIn(t.id, layer).forEach(b => rects.push({ x: 0, y: b.y, w: t.W, d: BAR_T }));
-  const lower = layer > 1 ? casesIn(t.id, layer - 1) : [];
-  const xs = [...new Set([0, t.W - f.w, ...rects.map(r => r.x + r.w), ...lower.map(o => o.x)])].filter(x => x >= 0 && x + f.w <= t.W).sort((a, b) => a - b);
-  const ys = [...new Set([0, ...rects.map(r => r.y + r.d), ...lower.map(o => o.y)])].filter(y => y + f.d <= t.L).sort((a, b) => a - b);
+  const lower = layer > 1 ? casesIn(t.id, layer - 1).filter(o => o.id !== c.id) : [];
+  if (layer > 1 && !lower.length) return null;
+  const xs = [...new Set([0, t.W - f.w, ...rects.flatMap(r => [r.x + r.w, r.x - f.w]), ...lower.flatMap(o => [o.x, o.x + fp(o).w - f.w])])].filter(x => x >= 0 && x + f.w <= t.W).sort((a, b) => a - b);
+  const ys = [...new Set([0, ...rects.map(r => r.y + r.d), ...lower.flatMap(o => [o.y, o.y + fp(o).d - f.d])])].filter(y => y >= 0 && y + f.d <= t.L).sort((a, b) => a - b);
+  const memo = new Map();
   for (const y of ys) for (const x of xs) {
     const r = { x, y, w: f.w, d: f.d };
     if (rects.some(o => overlap(r, o))) continue;
     if (layer > 1) {
       const under = lower.filter(o => overlap(r, rectOf(o)));
       if (!under.length || under.some(o => typeOf(o).stack === false)) continue;
-      const memo = new Map(), top = Math.max(...under.map(o => stackInfo(o, memo).top)) + typeOf(c).H;
-      if (top > t.H) continue;
+      let area = 0; for (const o of under) { const q = rectOf(o); area += Math.max(0, Math.min(r.x + r.w, q.x + q.w) - Math.max(r.x, q.x)) * Math.max(0, Math.min(r.y + r.d, q.y + q.d) - Math.max(r.y, q.y)); }
+      if (area < .6 * r.w * r.d) continue;
+      const tops = under.map(o => stackInfo(o, memo).top), top = Math.max(...tops);
+      if (top - Math.min(...tops) > 60) continue;
+      if (top + ty.H > t.H) continue;
+      const uk = Math.max(...under.map(o => +typeOf(o).kg || 0));
+      if (ty.kg && uk && ty.kg > uk * 1.5) continue;
     }
-    return { x, y };
+    return { x, y, w: f.w, d: f.d };
   }
   return null;
 }
+// sinnvollster Platz über alle Lagen und beide Drehungen: möglichst weit vorn (Hinterkante), dann tiefere Lage
+function bestSpot(t, c, layers) {
+  let best = null;
+  for (const layer of layers || Array.from({ length: t.layers }, (_, i) => i + 1)) for (const rot of [!!c.rot, !c.rot]) {
+    const s2 = findSpot(t, c, layer, rot); if (!s2) continue;
+    const sc = (s2.y + s2.d) * 10 + layer + (rot === !!c.rot ? 0 : .5);
+    if (!best || sc < best.sc) best = { ...s2, layer, rot, sc };
+  }
+  return best;
+}
 function autoPlace(c) {
-  const t = truck();
-  let spot = findSpot(t, c, S.layer);
-  if (!spot) { c.rot = !c.rot; spot = findSpot(t, c, S.layer); if (!spot) c.rot = !c.rot; }
-  if (!spot) { toast(`In ${t.name}, Lage ${S.layer} ist kein passender Platz frei.`); return; }
-  place(c, t, spot.x, spot.y, S.layer); sel = { kind: 'case', id: c.id }; commit();
+  const t = truck(), was = c.truckId === t.id ? { x: c.x, y: c.y, layer: c.layer, rot: c.rot } : null;
+  const sp = bestSpot(t, c);
+  if (!sp) { toast(`In ${t.name} ist kein passender Platz frei.`); return; }
+  if (was && sp.layer === was.layer && sp.x === was.x && sp.y === was.y) { toast('Die Kiste steht schon am sinnvollsten Platz.'); return; }
+  c.rot = sp.rot; place(c, t, sp.x, sp.y, sp.layer); sel = { kind: 'case', id: c.id };
+  if (sp.layer !== S.layer && t.layers > 1) { S.layer = sp.layer; toast(`Platz gefunden in Lage ${sp.layer}`); }
+  commit();
 }
 function place(c, t, x, y, layer) {
   const old = truckById(c.truckId);
-  if (old && old !== t) old.order = old.order.filter(id => id !== c.id);
   c.truckId = t.id; c.x = Math.round(x); c.y = Math.round(y); c.layer = layer;
-  if (!t.order.includes(c.id)) t.order.push(c.id);
+  if (old && old !== t) syncOrder(old);
+  if (!t.order.includes(okey(c))) t.order.push(okey(c));
+}
+const backEdge = (t, layer) => casesIn(t.id, layer).reduce((m, c) => Math.max(m, c.y + fp(c).d), 0);
+
+/* ---------- Truckload-Vorschlag ---------- */
+function suggestDialog() {
+  const ov = h('div', { class: 'ov' }), close = () => ov.remove();
+  const boxes = S.trucks.map(t => h('input', { type: 'checkbox', checked: true }));
+  const modeNew = h('input', { type: 'radio', name: 'sm', checked: true }), modeAll = h('input', { type: 'radio', name: 'sm' });
+  const withBars = h('input', { type: 'checkbox', checked: true });
+  const open = S.cases.filter(c => !c.truckId).length;
+  ov.append(h('div', { class: 'dlg' }, h('h2', {}, 'Truckload-Vorschlag'),
+    h('div', { class: 'hint' }, 'Die App belädt die gewählten Trucks der Reihe nach: Kisten eines Typs bleiben zusammen, Schweres kommt nach vorn und nach unten, gestapelt wird nur eben, gestützt und unter der Decke. Kisten mit „Zuerst benötigt“ kommen zuletzt an die Türen.'),
+    h('div', { class: 'hint' }, 'In diese Trucks laden:'),
+    S.trucks.map((t, i) => h('label', { class: 'chk' }, boxes[i], `${t.name} (${TRUCKS.find(p => p.key === t.type)?.name}, ${t.layers} ${t.layers > 1 ? 'Lagen' : 'Lage'})`)),
+    h('label', { class: 'chk' }, modeNew, `Nur noch nicht geladene Kisten (${open})`),
+    h('label', { class: 'chk' }, modeAll, 'Gewählte Trucks komplett neu planen'),
+    h('label', { class: 'chk' }, withBars, 'Ladebalken setzen'),
+    h('div', { class: 'acts' }, h('button', { class: 'btn', onclick: close }, 'Abbrechen'),
+      h('button', { class: 'btn solid', onclick: () => {
+        const list = S.trucks.filter((t, i) => boxes[i].checked);
+        if (!list.length) { alert('Bitte mindestens einen Truck wählen.'); return; }
+        close(); suggestLoad(list, modeAll.checked, withBars.checked);
+      } }, 'Beladen'))));
+  ov.addEventListener('pointerdown', e => { if (e.target === ov) close(); });
+  document.body.append(ov);
+}
+function suggestLoad(list, replan, bars) {
+  if (replan) for (const t of list) { casesIn(t.id).forEach(c => { c.truckId = null; }); S.bars = S.bars.filter(b => b.truckId !== t.id); t.order = []; }
+  const todo = S.cases.filter(c => !c.truckId);
+  // „Zuerst benötigt“ kommt an die Türen: hat der Typ auch andere Kisten, bekommt die Kiste eine eigene (letzte) Nummer
+  for (const c of todo) if (c.prio && S.cases.some(o => o.typeId === c.typeId && !o.prio)) c.own = true;
+  if (!todo.length) { toast('Es gibt keine Kisten zum Laden.'); render(); return; }
+  // Reihenfolge: zuerst Benötigtes zuletzt; nicht Stapelbares und Schweres zuerst; große Grundfläche vor kleiner; Kisten eines Typs zusammen
+  const tyRank = ty => [ty.stack === false ? 0 : 1, -(+ty.kg || 0), -(ty.L * ty.W), ty.name];
+  const cmp = (a, b) => { for (let i = 0; i < a.length; i++) { if (a[i] < b[i]) return -1; if (a[i] > b[i]) return 1; } return 0; };
+  todo.sort((a, b) => ((a.prio ? 1 : 0) - (b.prio ? 1 : 0)) || cmp(tyRank(typeOf(a)), tyRank(typeOf(b))) || a.typeId.localeCompare(b.typeId) || a.idx - b.idx);
+  const state = new Map(list.map(t => [t.id, { lastBar: barsIn(t.id, 1).reduce((m, b) => Math.max(m, b.y + BAR_T), 0), prevType: null }]));
+  const addBar = (t, st) => {
+    const y = Math.round(backEdge(t, 1));
+    if (y - st.lastBar < 1500 || y + BAR_T > t.L - 300) return;
+    S.bars.push({ id: uid(), truckId: t.id, layer: 1, y });
+    for (let l = 2; l <= t.layers; l++) {
+      const cs = casesIn(t.id, l);
+      if (cs.some(c => c.y + 5 < y + BAR_T && c.y + fp(c).d - 5 > y)) continue;
+      if (cs.some(c => c.y + fp(c).d > y - 500 && c.y + fp(c).d <= y + 5)) S.bars.push({ id: uid(), truckId: t.id, layer: l, y });
+    }
+    st.lastBar = y + BAR_T;
+  };
+  let ti = 0, placed = 0; const failed = [];
+  for (const c of todo) {
+    let done = false;
+    for (let i = ti; i < list.length && !done; i++) {
+      const t = list[i], st = state.get(t.id);
+      if (bars && st.prevType && st.prevType !== c.typeId) addBar(t, st);
+      const sp = bestSpot(t, c);
+      if (sp) {
+        c.rot = sp.rot; place(c, t, sp.x, sp.y, sp.layer); st.prevType = c.typeId; placed++; done = true; ti = i;
+        const ty = typeOf(c), kg = casesIn(t.id).reduce((s, o) => s + (+typeOf(o).kg || 0), 0);
+        if (t.kg && kg > t.kg) { c.truckId = null; syncOrder(t); placed--; done = false; ti = i + 1; }
+      }
+    }
+    if (!done) failed.push(c);
+  }
+  for (const t of list) {
+    const st = state.get(t.id);
+    if (bars && casesIn(t.id).length) addBar(t, st); // Abschluss hinter der Ladung
+    autoOrder(t);
+  }
+  sel = null; commit();
+  const msg = `${placed} Kiste(n) geladen` + (failed.length ? ` · ${failed.length} passen nicht mehr hinein – noch einen Truck dazunehmen oder Lagen erhöhen.` : '.');
+  toast(msg);
 }
 
 /* ---------- Ziehen ---------- */
 let lastTap = { id: null, t: 0 };
+const inEl = (el, x, y) => { const r = el.getBoundingClientRect(); return r.width && x > r.left && x < r.right && y > r.top && y < r.bottom; };
 function snap(t, c, x, y, w, d, layer) {
   const th = 12 / k;
   const xs = [0, t.W - w], ys = [0, t.L - d];
@@ -691,19 +847,18 @@ function dragCase(e, c) {
       ghost.classList.toggle('bad', bad);
       target = { x: mx, y: my };
     } else ghost.classList.remove('bad');
-    const tray = $('#tray'); if (tray) { const tr = tray.getBoundingClientRect(); tray.classList.toggle('hot', !!c.truckId && cx > tr.left && cx < tr.right && cy > tr.top && cy < tr.bottom); }
+    document.querySelectorAll('[data-drop]').forEach(el => el.classList.toggle('hot', !!c.truckId && inEl(el, cx, cy)));
     ghost.style.left = gx + 'px'; ghost.style.top = gy + 'px';
   };
   const up = ev => {
     window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
     if (!ghost) { // Tippen
       const now = Date.now();
-      if (lastTap.id === c.id && now - lastTap.t < 350) { lastTap = { id: null, t: 0 }; sel = { kind: 'case', id: c.id }; rotate(c); return; }
+      if (lastTap.id === c.id && now - lastTap.t < 350) { lastTap = { id: null, t: 0 }; sel = { kind: 'case', id: c.id }; autoPlace(c); return; }
       lastTap = { id: c.id, t: now }; sel = { kind: 'case', id: c.id }; render(); return;
     }
     ghost.remove(); src.classList.remove('dragsrc');
-    const tray = $('#tray');
-    const overTray = tray && (() => { const tr = tray.getBoundingClientRect(); return ev.clientX > tr.left && ev.clientX < tr.right && ev.clientY > tr.top && ev.clientY < tr.bottom; })();
+    const overTray = [...document.querySelectorAll('[data-drop]')].some(el => inEl(el, ev.clientX, ev.clientY));
     if (target) { place(c, truck(), target.x, target.y, S.layer); sel = { kind: 'case', id: c.id }; commit(); }
     else if (overTray && c.truckId) { sel = { kind: 'case', id: c.id }; unplace(c); }
     else render();
@@ -1012,6 +1167,7 @@ function label(doc, c, t, x, y, w, hgt, f) {
 $('#proj').addEventListener('change', e => { S.project = e.target.value.trim(); save(); });
 $('#bFile').onclick = fileMenu;
 $('#bPdf').onclick = exportPlan;
+$('#bSug').onclick = suggestDialog;
 $('#bLbl').onclick = exportLabels;
 document.addEventListener('keydown', e => {
   if (e.target.closest('input,select,textarea') || document.querySelector('.ov')) { if (e.key === 'Escape') document.querySelector('.ov')?.remove(); return; }
@@ -1021,6 +1177,7 @@ document.addEventListener('keydown', e => {
   else if (sel && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); if (c) { if (c.truckId) unplace(c); } else { S.bars = S.bars.filter(b => b.id !== sel.id); sel = null; commit(); } }
 });
 let rzT; window.addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(render, 80); });
+normalize();
 render();
 </script>
 </body>
