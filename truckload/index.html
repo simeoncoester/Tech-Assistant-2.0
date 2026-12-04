@@ -299,6 +299,32 @@ const dimsOf = (c, tip = c.tip) => { const t = typeOf(c); return tip && t.tip ? 
 const fpOf = (c, rot = c.rot, tip = c.tip) => { const m = dimsOf(c, tip); return rot ? { w: m.W, d: m.L } : { w: m.L, d: m.W }; };
 const fp = c => fpOf(c);
 const tipName = ty => (ty.W >= ty.H ? 'hochkant' : 'flach');
+// Lage = Höhenstufe: so hoch wie eine gekippte Standardkiste (Kistentyp mit den meisten Kisten; gekippt = Breite wird zur Höhe). Pro Truck überschreibbar (t.lh).
+function stdType() {
+  let best = null, bn = -1;
+  for (const ty of S.types) { const n = S.cases.filter(c => c.typeId === ty.id).length; if (n > bn || (n === bn && ty.L * ty.W > best.L * best.W)) { best = ty; bn = n; } }
+  return best;
+}
+const autoLH = () => { const ty = stdType(); return ty ? Math.min(ty.W, ty.H) : 760; };
+const lhOf = t => (t.lh > 0 ? t.lh : autoLH());
+const maxTiers = t => Math.max(1, Math.floor(t.H / lhOf(t) + .001));
+const tierOf = c => { const t = truckById(c.truckId); return t ? Math.floor((stackInfo(c).base + 1) / lhOf(t)) + 1 : 0; };
+const tiersUsed = t => { const memo = new Map(); return Math.ceil(casesIn(t.id).reduce((m, c) => Math.max(m, stackInfo(c, memo).top), 0) / lhOf(t) - .02); };
+// Schätzung aus der Kistenmenge: Grundfläche × Höhenanteil (Kisten bis halbe Lagenhöhe stapeln sich innerhalb einer Lage), Füllgrad 85 %
+function estimateTiers(trucks, cases) {
+  const floor = trucks.reduce((s, t) => s + t.L * t.W * .85, 0), lh = lhOf(trucks[0]);
+  let req = 0;
+  for (const c of cases) {
+    const ty = typeOf(c), hs = ty.tip ? [ty.H, ty.W] : [ty.H];
+    let best = Infinity;
+    for (const hgt of hs) { const area = ty.L * (hgt === ty.H ? ty.W : ty.H); const u = hgt <= lh ? 1 / Math.max(1, Math.floor(lh / hgt)) : hgt / lh; best = Math.min(best, area * u); }
+    req += best;
+  }
+  // Kisten, die auch gekippt höher als eine Lage sind, brauchen mehrere Lagen
+  const tall = cases.reduce((m, c) => { const ty = typeOf(c); return Math.max(m, Math.ceil((ty.tip ? Math.min(ty.H, ty.W) : ty.H) / lh - .02)); }, 1);
+  return { n: Math.max(1, tall, Math.ceil(req / floor - .001)), pct: Math.round(req / floor * 100), lh, max: Math.min(...trucks.map(maxTiers)) };
+}
+let planCap = null; // beim Truckload-Vorschlag: höchste erlaubte Oberkante je Truck
 const orientName = c => (c.tip && typeOf(c).tip ? tipName(typeOf(c)) : c.rot ? 'längs' : 'quer');
 const casesIn = (tid, layer) => S.cases.filter(c => c.truckId === tid && (layer == null || c.layer === layer));
 const barsIn = (tid, layer) => S.bars.filter(b => b.truckId === tid && (layer == null || b.layer === layer));
@@ -308,7 +334,7 @@ function ink(hex) { const n = parseInt(hex.slice(1), 16); const r = n >> 16, g =
 function rgb(hex) { const n = parseInt(hex.slice(1), 16); return [n >> 16, n >> 8 & 255, n & 255]; }
 const overlap = (a, b, tol = 1) => a.x < b.x + b.w - tol && b.x < a.x + a.w - tol && a.y < b.y + b.d - tol && b.y < a.y + a.d - tol;
 const rectOf = c => ({ x: c.x, y: c.y, ...fp(c) });
-function toast(msg) { const t = h('div', { class: 'toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 2400); }
+function toast(msg) { document.querySelectorAll('.toast').forEach(x => x.remove()); const t = h('div', { class: 'toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 2400); }
 function commit() { save(); render(); }
 
 /* Stapelhöhe: Unterkante = höchste Oberkante der darunterliegenden Kisten */
@@ -336,7 +362,7 @@ function warningsOf(c, memo) {
   if (casesIn(t.id, c.layer).some(o => o.id !== c.id && overlap(r, rectOf(o)))) w.push('überschneidet sich mit einer anderen Kiste');
   if (barsIn(t.id, c.layer).some(b => r.y < b.y + BAR_T - 1 && b.y < r.y + r.d - 1)) w.push('liegt auf einem Ladebalken');
   if (si.top > t.H) w.push(`zu hoch: Oberkante ${fmt(si.top)} mm, Laderaum ${fmt(t.H)} mm`);
-  if (!si.support) w.push(`steht in Lage ${c.layer} ohne Kiste darunter`);
+  if (!si.support) w.push(`steht in Ebene ${c.layer} ohne Kiste darunter`);
   if (si.soft) w.push('steht auf einer nicht stapelbaren Kiste');
   return w;
 }
@@ -352,11 +378,13 @@ function renderBar() {
   const typeSel = h('select', { class: 'tsel', onchange: e => setTruckType(e.target.value) },
     TRUCKS.map(p => h('option', { value: p.key, selected: p.key === t.type }, p.name)));
   const cnt = h('input', { class: 'num', type: 'number', min: 1, max: 30, value: S.trucks.length, onchange: e => setTruckCount(+e.target.value) });
-  const layerSel = h('select', { onchange: e => setLayers(+e.target.value) }, [1, 2, 3, 4].map(n => h('option', { value: n, selected: n === t.layers }, n + (n > 1 ? ' Lagen' : ' Lage'))));
+  const layerSel = h('select', { onchange: e => setLayers(+e.target.value) }, [1, 2, 3, 4].map(n => h('option', { value: n, selected: n === t.layers }, n + (n > 1 ? ' Ebenen' : ' Ebene'))));
   bar.append(
     h('label', { class: 'f' }, 'Fahrzeug (' + t.name + ')', typeSel),
     h('label', { class: 'f' }, 'Anzahl Trucks', cnt),
-    h('label', { class: 'f' }, 'Lagen', layerSel),
+    h('label', { class: 'f', title: 'Ebenen = was in der Ansicht übereinander steht' }, 'Ebenen', layerSel),
+    h('label', { class: 'f', title: 'Eine Lage ist so hoch wie eine gekippte Standardkiste (der Kistentyp mit den meisten Kisten). Leer lassen = automatisch.' }, `Lagenhöhe mm${t.lh > 0 ? '' : stdType() ? ' (' + stdType().name + ' gekippt)' : ''}`,
+      h('input', { class: 'num', type: 'number', min: 100, step: 10, placeholder: fmt(autoLH()), value: t.lh > 0 ? t.lh : '', style: { width: '96px' }, onchange: e => { t.lh = +e.target.value > 0 ? +e.target.value : null; commit(); } })),
   );
   if (t.type === 'custom') {
     const dim = (lab, key) => h('label', { class: 'f' }, lab, h('input', { class: 'num', type: 'number', min: 500, step: 10, value: t[key], style: { width: '86px' }, onchange: e => { t[key] = Math.max(300, +e.target.value || t[key]); commit(); } }));
@@ -365,10 +393,12 @@ function renderBar() {
     bar.append(h('span', { class: 'muted', style: { fontSize: '13px', paddingBottom: '8px' } }, `Innen ${fmt(t.L)} × ${fmt(t.W)} × ${fmt(t.H)} mm`));
   }
   if (t.layers > 1) {
-    bar.append(h('div', { class: 'f' }, h('span', { class: 'muted', style: { fontSize: '12px' } }, 'Lage bearbeiten'),
-      h('div', { class: 'layers' }, Array.from({ length: t.layers }, (_, i) => h('button', { class: 'btn sm', 'aria-pressed': S.layer === i + 1, onclick: () => { S.layer = i + 1; sel = null; commit(); } }, 'Lage ' + (i + 1))))));
+    bar.append(h('div', { class: 'f' }, h('span', { class: 'muted', style: { fontSize: '12px' } }, 'Ebene bearbeiten'),
+      h('div', { class: 'layers' }, Array.from({ length: t.layers }, (_, i) => h('button', { class: 'btn sm', 'aria-pressed': S.layer === i + 1, onclick: () => { S.layer = i + 1; sel = null; commit(); } }, 'Ebene ' + (i + 1))))));
   }
-  bar.append(h('button', { class: 'btn sm', style: { marginLeft: 'auto' }, onclick: addBar }, '+ Ladebalken'));
+  bar.append(h('div', { class: 'row', style: { marginLeft: 'auto', gap: '6px' } },
+    h('button', { class: 'btn sm', onclick: addBar }, '+ Ladebalken'),
+    h('button', { class: 'btn sm danger', onclick: () => unloadTruck(t) }, 'Truck entladen')));
 }
 function renderTrucks() {
   const nav = $('#trucks'); nav.innerHTML = '';
@@ -453,6 +483,8 @@ function renderStats() {
     h('span', {}, 'Kisten ', h('b', {}, cs.length)),
     h('span', {}, 'Gewicht ', h('b', {}, fmt(kg) + ' / ' + fmt(t.kg) + ' kg'), h('span', { class: 'meter' + (pct > 100 ? ' over' : '') }, h('i', { style: { width: Math.min(100, pct) + '%' } }))),
     h('span', {}, 'Boden belegt ', h('b', {}, Math.round(area) + ' %')),
+    (() => { const e = estimateTiers([t], S.cases.filter(c => !c.truckId || c.truckId === t.id)), u = cs.length ? tiersUsed(t) : 0;
+      return h('span', { title: `Lagenhöhe ${fmt(e.lh)} mm · Schätzung aus allen Kisten dieses Trucks und der Ablage` }, 'Lagen ', h('b', {}, (u ? u + ' belegt · ' : '') + 'Vorschlag ' + e.n), ` (Lage 1 ${Math.min(e.pct, 999)} %${e.pct >= 100 ? ', voll' : ''})`); })(),
     h('span', {}, 'Ladelänge genutzt ', h('b', {}, fmtM(maxY) + ' von ' + fmtM(t.L))),
     ...(nw ? [h('span', { style: { color: '#ffb4b6' } }, '⚠ ' + nw + ' Kiste(n) mit Hinweis')] : []),
     h('span', { class: 'zoom' },
@@ -506,9 +538,9 @@ function renderInsp() {
     const b = S.bars.find(x => x.id === sel.id); if (!b) { sel = null; return; }
     const t = truckById(b.truckId);
     box.append(h('div', { class: 'row' }, h('h3', { style: { flex: 1 } }, 'Ladebalken'), h('button', { class: 'btn sm', onclick: () => { sel = null; render(); } }, '×')),
-      h('div', { class: 'muted', style: { fontSize: '13px' } }, `Lage ${b.layer} · ${fmtM(b.y)} ab Stirnwand`),
+      h('div', { class: 'muted', style: { fontSize: '13px' } }, `Ebene ${b.layer} · ${fmtM(b.y)} ab Stirnwand`),
       h('div', { class: 'row' },
-        t.layers > 1 ? h('select', { onchange: e => { b.layer = +e.target.value; S.layer = b.layer; commit(); } }, Array.from({ length: t.layers }, (_, i) => h('option', { value: i + 1, selected: b.layer === i + 1 }, 'Lage ' + (i + 1)))) : null,
+        t.layers > 1 ? h('select', { onchange: e => { b.layer = +e.target.value; S.layer = b.layer; commit(); } }, Array.from({ length: t.layers }, (_, i) => h('option', { value: i + 1, selected: b.layer === i + 1 }, 'Ebene ' + (i + 1)))) : null,
         h('button', { class: 'btn sm danger', onclick: () => { S.bars = S.bars.filter(x => x !== b); sel = null; commit(); } }, 'Ladebalken löschen')));
     return;
   }
@@ -520,12 +552,12 @@ function renderInsp() {
       h('button', { class: 'btn sm', 'aria-label': 'Auswahl schließen', onclick: () => { sel = null; render(); } }, '×')),
     h('label', { class: 'f' }, 'Name dieser Kiste', h('input', { class: 'no-i18n', value: caseName(c), onchange: e => { const v = e.target.value.trim(); c.name = v && v !== caseName({ ...c, name: '' }) ? v : ''; commit(); } })),
     h('label', { class: 'f' }, 'Inhalt / Notiz', h('input', { value: caseContent(c), placeholder: 'z. B. 2× Kettenzug 1 t, 20 m', onchange: e => { c.content = e.target.value; commit(); } })),
-    h('div', { class: 'muted', style: { fontSize: '13px' } }, `${ty.name} · ${fmt(ty.L)} × ${fmt(ty.W)} × ${fmt(ty.H)} mm · ${orientName(c)}` + (c.tip && ty.tip ? ` (${fmt(dimsOf(c).H)} mm hoch)` : '') + ` · ${fmt(ty.kg || 0)} kg` + (si && c.layer > 1 ? ` · steht auf ${fmt(si.base)} mm` : '')),
+    h('div', { class: 'muted', style: { fontSize: '13px' } }, `${ty.name} · ${fmt(ty.L)} × ${fmt(ty.W)} × ${fmt(ty.H)} mm · ${orientName(c)}` + (c.tip && ty.tip ? ` (${fmt(dimsOf(c).H)} mm hoch)` : '') + ` · ${fmt(ty.kg || 0)} kg` + (si && c.layer > 1 ? ` · steht auf ${fmt(si.base)} mm` : '') + (t ? ` · Lage ${tierOf(c)} von max. ${maxTiers(t)}` : '')),
     palette(c.color, col => { c.color = col; commit(); }, true),
     h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: !!c.prio, onchange: e => { c.prio = e.target.checked; commit(); } }), 'Zuerst benötigt (als Letztes laden)'),
     t ? h('div', { class: 'row' },
       orientBtns(c),
-      t.layers > 1 ? h('select', { 'aria-label': 'Lage', onchange: e => { c.layer = +e.target.value; S.layer = c.layer; commit(); } }, Array.from({ length: t.layers }, (_, i) => h('option', { value: i + 1, selected: c.layer === i + 1 }, 'Lage ' + (i + 1)))) : null,
+      t.layers > 1 ? h('select', { 'aria-label': 'Ebene', onchange: e => { c.layer = +e.target.value; S.layer = c.layer; commit(); } }, Array.from({ length: t.layers }, (_, i) => h('option', { value: i + 1, selected: c.layer === i + 1 }, 'Ebene ' + (i + 1)))) : null,
       h('button', { class: 'btn sm', onclick: () => autoPlace(c) }, 'Sinnvoller Platz'),
       h('button', { class: 'btn sm danger', onclick: () => unplace(c) }, 'Ausladen')) : '',
     t ? h('div', { class: 'row' },
@@ -605,7 +637,7 @@ function renderList(pb) {
     const bars = barsIn(t.id).filter(b => barAfter(t, b) === i).sort((p, q) => p.y - q.y);
     pb.append(h('div', { class: 'll' + (cs.some(x => sel?.id === x.id) ? ' on' : ''), onclick: () => { sel = { kind: 'case', id: c.id }; S.layer = c.layer; render(); } },
       h('span', { class: 'no' }, n), h('span', { class: 'dot', style: { background: caseColor(c) } }),
-      h('span', { class: 't' }, (cs.some(x => x.prio) ? '❗ ' : '') + (key.startsWith('c:') ? caseName(c) : ty.name + (cs.length > 1 ? ` × ${cs.length}` : '')), ' ', h('small', {}, `Lage ${layers} · entladen als ${t.order.length - n + 1}.`)),
+      h('span', { class: 't' }, (cs.some(x => x.prio) ? '❗ ' : '') + (key.startsWith('c:') ? caseName(c) : ty.name + (cs.length > 1 ? ` × ${cs.length}` : '')), ' ', h('small', {}, `Lage ${[...new Set(cs.map(tierOf))].sort().join('/')} · entladen als ${t.order.length - n + 1}.`)),
       h('button', { class: 'btn sm', 'aria-label': 'Früher laden', onclick: e => { e.stopPropagation(); moveOrder(c, -1); } }, '▲'),
       h('button', { class: 'btn sm', 'aria-label': 'Später laden', onclick: e => { e.stopPropagation(); moveOrder(c, 1); } }, '▼')));
     for (const b of bars) pb.append(h('div', { class: 'll barrow', onclick: () => { sel = { kind: 'bar', id: b.id }; S.layer = b.layer; render(); } }, h('span', { class: 'no' }, '—'), h('span', { class: 't' }, 'Ladebalken ', h('small', {}, `Lage ${b.layer} · ${fmtM(b.y)}`))));
@@ -641,9 +673,15 @@ function setTruckCount(n) {
   }
   normalize(); commit();
 }
-function setLayers(n) { const t = truck(); t.layers = n; if (casesIn(t.id).some(c => c.layer > n)) { casesIn(t.id).filter(c => c.layer > n).forEach(c => c.layer = n); toast('Kisten aus höheren Lagen liegen jetzt in Lage ' + n); } S.layer = Math.min(S.layer, n); commit(); }
+function setLayers(n) { const t = truck(); t.layers = n; if (casesIn(t.id).some(c => c.layer > n)) { casesIn(t.id).filter(c => c.layer > n).forEach(c => c.layer = n); toast('Kisten aus höheren Ebenen liegen jetzt in Ebene ' + n); } S.layer = Math.min(S.layer, n); commit(); }
 function renameTruck(t) {
   dialog('Truck umbenennen', [{ key: 'name', label: 'Name', value: t.name, placeholder: 'z. B. Licht Truck' }], v => { t.name = v.name.trim() || t.name; commit(); });
+}
+function unloadTruck(t) {
+  const n = casesIn(t.id).length;
+  if (!n && !barsIn(t.id).length) { toast(`${t.name} ist schon leer.`); return; }
+  if (!confirm(`${t.name} entladen? ${n} Kiste(n) kommen zurück in die Ablage, Ladebalken werden entfernt.`)) return;
+  casesIn(t.id).forEach(c => { c.truckId = null; }); S.bars = S.bars.filter(b => b.truckId !== t.id); t.order = []; sel = null; S.layer = 1; commit();
 }
 function addBar() {
   const t = truck(), lay = S.layer;
@@ -688,6 +726,10 @@ function autoOrder(t) {
 function findSpot(t, c, layer, rot = c.rot, tip = c.tip) {
   const ty = typeOf(c), f = fpOf(c, rot, tip), hh = dimsOf(c, tip).H;
   if (f.w > t.W || f.d > t.L) return null;
+  // Obergrenze beim Vorschlag: N Lagen; eine Kiste, die selbst (auch gekippt) höher ist, darf so weit hinausragen, wie sie selbst braucht – aber nur auf dem Boden
+  let cap = planCap ? planCap[t.id] : null;
+  if (cap && layer === 1 && cap < t.H) { const lh = lhOf(t), mh = ty.tip ? Math.min(ty.H, ty.W) : ty.H; cap = Math.max(cap, Math.ceil(mh / lh - .02) * lh); }
+  if (cap && layer === 1 && hh > cap + 1) return null;
   const rects = casesIn(t.id, layer).filter(o => o.id !== c.id).map(rectOf);
   barsIn(t.id, layer).forEach(b => rects.push({ x: 0, y: b.y, w: t.W, d: BAR_T }));
   const lower = layer > 1 ? casesIn(t.id, layer - 1).filter(o => o.id !== c.id) : [];
@@ -705,7 +747,7 @@ function findSpot(t, c, layer, rot = c.rot, tip = c.tip) {
       if (area < .6 * r.w * r.d) continue;
       const tops = under.map(o => stackInfo(o, memo).top), top = Math.max(...tops);
       if (top - Math.min(...tops) > 60) continue;
-      if (top + hh > t.H) continue;
+      if (top + hh > t.H || (cap && top + hh > cap + 1)) continue;
       const uk = Math.max(...under.map(o => +typeOf(o).kg || 0));
       if (ty.kg && uk && ty.kg > uk * 1.5) continue;
     }
@@ -714,25 +756,30 @@ function findSpot(t, c, layer, rot = c.rot, tip = c.tip) {
   return null;
 }
 // sinnvollster Platz über alle Lagen und beide Drehungen: möglichst weit vorn (Hinterkante), dann tiefere Lage
-function bestSpot(t, c, layers) {
-  let best = null;
+function bestSpot(t, c, layers, tierFirst) {
+  let best = null; const lh = lhOf(t), memo = new Map();
   // Kippen nur bei kippbaren Kisten und mit Abschlag: aufrecht bleibt bevorzugt, außer gekippt passt sie deutlich weiter vorn hin
   const tips = typeOf(c).tip ? [!!c.tip, !c.tip] : [false];
   for (const layer of layers || Array.from({ length: t.layers }, (_, i) => i + 1)) for (const tip of tips) for (const rot of [!!c.rot, !c.rot]) {
     if (dimsOf(c, tip).H > t.H) continue;
     const s2 = findSpot(t, c, layer, rot, tip); if (!s2) continue;
-    const sc = (s2.y + s2.d) * 10 + layer + (rot === !!c.rot ? 0 : .5) + (tip ? 3000 : 0);
+    let sc = (s2.y + s2.d) * 10 + layer + (rot === !!c.rot ? 0 : .5) + (tip ? 3000 : 0);
+    if (tierFirst) {
+      let base = 0;
+      if (layer > 1) { const r = { x: s2.x, y: s2.y, w: s2.w, d: s2.d }; for (const o of casesIn(t.id, layer - 1)) if (o.id !== c.id && overlap(r, rectOf(o))) base = Math.max(base, stackInfo(o, memo).top); }
+      sc += Math.ceil((base + dimsOf(c, tip).H) / lh - .02) * 1e9;
+    }
     if (!best || sc < best.sc) best = { ...s2, layer, rot, tip, sc };
   }
   return best;
 }
 function autoPlace(c) {
   const t = truck(), was = c.truckId === t.id ? { x: c.x, y: c.y, layer: c.layer, rot: c.rot } : null;
-  const sp = bestSpot(t, c);
+  const sp = bestSpot(t, c, null, true);
   if (!sp) { toast(`In ${t.name} ist kein passender Platz frei.`); return; }
   if (was && sp.layer === was.layer && sp.x === was.x && sp.y === was.y) { toast('Die Kiste steht schon am sinnvollsten Platz.'); return; }
   c.rot = sp.rot; c.tip = sp.tip; place(c, t, sp.x, sp.y, sp.layer); sel = { kind: 'case', id: c.id };
-  if (sp.layer !== S.layer && t.layers > 1) { S.layer = sp.layer; toast(`Platz gefunden in Lage ${sp.layer}`); }
+  if (sp.layer !== S.layer && t.layers > 1) { S.layer = sp.layer; toast(`Platz gefunden in Ebene ${sp.layer}`); }
   commit();
 }
 function place(c, t, x, y, layer) {
@@ -744,6 +791,10 @@ function place(c, t, x, y, layer) {
 const backEdge = (t, layer) => casesIn(t.id, layer).reduce((m, c) => Math.max(m, c.y + fp(c).d), 0);
 
 /* ---------- Truckload-Vorschlag ---------- */
+function estLine() {
+  const e = estimateTiers([truck()], S.cases.filter(c => !c.truckId || c.truckId === S.active));
+  return h('div', { class: 'hint', style: { color: 'var(--text)' } }, `Schätzung für ${truck().name}: ${e.n} ${e.n === 1 ? 'Lage' : 'Lagen'} (Lagenhöhe ${fmt(e.lh)} mm, max. ${e.max})` + (e.pct >= 100 ? ` – Lage 1 wird voll (${e.pct} % der Grundfläche).` : ` – Lage 1 zu ${e.pct} % gefüllt.`) + ' Die App lädt mit so wenig Lagen wie möglich und kippt kippbare Kisten, wenn sie dadurch in eine Lage passen.');
+}
 function suggestDialog() {
   const ov = h('div', { class: 'ov' }), close = () => ov.remove();
   const boxes = S.trucks.map(t => h('input', { type: 'checkbox', checked: true }));
@@ -752,8 +803,9 @@ function suggestDialog() {
   const open = S.cases.filter(c => !c.truckId).length;
   ov.append(h('div', { class: 'dlg' }, h('h2', {}, 'Truckload-Vorschlag'),
     h('div', { class: 'hint' }, 'Die App belädt die gewählten Trucks der Reihe nach: Kisten eines Typs bleiben zusammen, Schweres kommt nach vorn und nach unten, gestapelt wird nur eben, gestützt und unter der Decke. Kisten mit „Zuerst benötigt“ kommen zuletzt an die Türen.'),
+    estLine(),
     h('div', { class: 'hint' }, 'In diese Trucks laden:'),
-    S.trucks.map((t, i) => h('label', { class: 'chk' }, boxes[i], `${t.name} (${TRUCKS.find(p => p.key === t.type)?.name}, ${t.layers} ${t.layers > 1 ? 'Lagen' : 'Lage'})`)),
+    S.trucks.map((t, i) => h('label', { class: 'chk' }, boxes[i], `${t.name} (${TRUCKS.find(p => p.key === t.type)?.name}, max. ${maxTiers(t)} ${maxTiers(t) > 1 ? 'Lagen' : 'Lage'} à ${fmt(lhOf(t))} mm)`)),
     h('label', { class: 'chk' }, modeNew, `Nur noch nicht geladene Kisten (${open})`),
     h('label', { class: 'chk' }, modeAll, 'Gewählte Trucks komplett neu planen'),
     h('label', { class: 'chk' }, withBars, 'Ladebalken setzen'),
@@ -767,11 +819,41 @@ function suggestDialog() {
   document.body.append(ov);
 }
 function suggestLoad(list, replan, bars) {
+  const ids = list.map(t => t.id);
+  const snap = JSON.stringify({ cases: S.cases, bars: S.bars, trucks: S.trucks });
+  const restore = () => { const d = JSON.parse(snap); S.cases = d.cases; S.bars = d.bars; S.trucks = d.trucks; };
+  const maxN = Math.max(...list.map(maxTiers));
+  // kleinste Lagenzahl, mit der die meisten Kisten hineinpassen (begrenzt die Nutzlast, helfen mehr Lagen nicht)
+  const attempt = N => {
+    restore();
+    const lst = S.trucks.filter(t => ids.includes(t.id));
+    planCap = Object.fromEntries(lst.map(t => [t.id, N >= maxN ? t.H : Math.min(t.H, N * lhOf(t))]));
+    lst.forEach(t => { t.layers = 4; });
+    try { return planRun(lst, replan, bars); } finally { planCap = null; }
+  };
+  let res = null, bestN = 1, bestPlaced = -1;
+  for (let N = 1; N <= maxN; N++) {
+    const r = attempt(N); if (!r) break;
+    if (r.placed > bestPlaced) { bestPlaced = r.placed; bestN = N; }
+    if (!r.failed.length) break;
+  }
+  if (bestPlaced < 0) { restore(); render(); return; }
+  res = attempt(bestN);
+  for (const t of S.trucks.filter(t => ids.includes(t.id))) {
+    t.layers = Math.max(1, ...casesIn(t.id).map(c => c.layer));
+    autoOrder(t);
+  }
+  S.layer = 1; sel = null; commit();
+  const used = Math.max(...S.trucks.filter(t => ids.includes(t.id)).map(tiersUsed));
+  const ts = S.trucks.filter(t => ids.includes(t.id)), flat = used > 1 && ts.every(t => casesIn(t.id).every(c => c.layer === 1));
+  toast(`${res.placed} Kiste(n) geladen · ${used} ${used === 1 ? 'Lage' : 'Lagen'}` + (flat ? ' (alles auf dem Boden, nur hohe Kisten ragen darüber)' : '') + ` (Lagenhöhe ${fmt(lhOf(S.trucks.find(t => t.id === ids[0])))} mm)` + (res.failed.length ? ` · ${res.failed.length} passen nicht mehr hinein` + (S.trucks.filter(t => ids.includes(t.id)).every(t => t.kg && casesIn(t.id).reduce((s, c) => s + (+typeOf(c).kg || 0), 0) > t.kg * .9) ? ' (Nutzlast erreicht)' : '') + ' – noch einen Truck dazunehmen.' : ''));
+}
+function planRun(list, replan, bars) {
   if (replan) for (const t of list) { casesIn(t.id).forEach(c => { c.truckId = null; }); S.bars = S.bars.filter(b => b.truckId !== t.id); t.order = []; }
   const todo = S.cases.filter(c => !c.truckId);
   // „Zuerst benötigt“ kommt an die Türen: hat der Typ auch andere Kisten, bekommt die Kiste eine eigene (letzte) Nummer
   for (const c of todo) if (c.prio && S.cases.some(o => o.typeId === c.typeId && !o.prio)) c.own = true;
-  if (!todo.length) { toast('Es gibt keine Kisten zum Laden.'); render(); return; }
+  if (!todo.length) { toast('Es gibt keine Kisten zum Laden.'); return null; }
   // Reihenfolge: zuerst Benötigtes zuletzt; nicht Stapelbares und Schweres zuerst; große Grundfläche vor kleiner; Kisten eines Typs zusammen
   const tyRank = ty => [ty.stack === false ? 0 : 1, -(+ty.kg || 0), -(ty.L * ty.W), ty.name];
   const cmp = (a, b) => { for (let i = 0; i < a.length; i++) { if (a[i] < b[i]) return -1; if (a[i] > b[i]) return 1; } return 0; };
@@ -806,11 +888,8 @@ function suggestLoad(list, replan, bars) {
   for (const t of list) {
     const st = state.get(t.id);
     if (bars && casesIn(t.id).length) addBar(t, st); // Abschluss hinter der Ladung
-    autoOrder(t);
   }
-  sel = null; commit();
-  const msg = `${placed} Kiste(n) geladen` + (failed.length ? ` · ${failed.length} passen nicht mehr hinein – noch einen Truck dazunehmen oder Lagen erhöhen.` : '.');
-  toast(msg);
+  return { placed, failed };
 }
 
 /* ---------- Ziehen ---------- */
@@ -1082,7 +1161,7 @@ function planPage(doc, t) {
   layers.forEach((l, li) => {
     const ox = 12 + li * colW + (colW - t.W * s) / 2, oy = top + 4;
     doc.setFontSize(10); doc.setTextColor(30); doc.setFont('helvetica', 'bold');
-    doc.text(layers.length > 1 ? `Lage ${l}` : 'Ladefläche', ox + t.W * s / 2, top - 2, { align: 'center' });
+    doc.text(layers.length > 1 ? `Ebene ${l}` : 'Ladefläche', ox + t.W * s / 2, top - 2, { align: 'center' });
     doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(120);
     doc.text('FRONT', ox + t.W * s / 2, oy - 1, { align: 'center' });
     doc.text('TUEREN', ox + t.W * s / 2, oy + t.L * s + 3.5, { align: 'center' });
@@ -1121,10 +1200,10 @@ function listPages(doc, t) {
     if (r.bar) {
       if (y > 285) { doc.addPage('a4', 'portrait'); y = 16; head(); }
       doc.setFillColor(253, 240, 190); doc.rect(10, y - 3.6, 190, 5.4, 'F'); doc.setTextColor(80); doc.setFontSize(8);
-      doc.text(pt(`- Ladebalken (Lage ${r.bar.layer}, ${fmtM(r.bar.y)} ab Stirnwand) -`), 105, y, { align: 'center' }); y += 5.6; continue;
+      doc.text(pt(`- Ladebalken (Ebene ${r.bar.layer}, ${fmtM(r.bar.y)} ab Stirnwand) -`), 105, y, { align: 'center' }); y += 5.6; continue;
     }
     const c = r.c, ty = typeOf(c), no = loadNo(c);
-    const cells = [String(no), String(n - no + 1), (c.prio ? '! ' : '') + caseName(c), groupOf(ty).name, `${fmt(ty.L)} x ${fmt(ty.W)} x ${fmt(ty.H)}` + (c.tip && ty.tip ? ' ' + tipName(ty) : ''), ty.kg ? fmt(ty.kg) : '', String(c.layer), caseContent(c)];
+    const cells = [String(no), String(n - no + 1), (c.prio ? '! ' : '') + caseName(c), groupOf(ty).name, `${fmt(ty.L)} x ${fmt(ty.W)} x ${fmt(ty.H)}` + (c.tip && ty.tip ? ' ' + tipName(ty) : ''), ty.kg ? fmt(ty.kg) : '', String(tierOf(c)), caseContent(c)];
     doc.setFontSize(8);
     const wrapped = cells.map((v, i) => doc.splitTextToSize(pt(v), cols[i][1] - 2));
     const lh = Math.max(...wrapped.map(w => w.length)) * 3.4 + 2;
@@ -1175,7 +1254,7 @@ function label(doc, c, t, x, y, w, hgt, f) {
   doc.setFont('helvetica', 'bold'); doc.setFontSize(96 * f);
   doc.text(String(no), bx + bw / 2, by + band + 40 * f, { align: 'center' });
   doc.setFontSize(9 * f); doc.setFont('helvetica', 'normal');
-  doc.text(pt(`von ${n} · wird als ${n - no + 1}. entladen · Lage ${c.layer}`), bx + bw / 2, by + band + 48 * f, { align: 'center' });
+  doc.text(pt(`von ${n} · wird als ${n - no + 1}. entladen · Lage ${tierOf(c)}`), bx + bw / 2, by + band + 48 * f, { align: 'center' });
   let yy = by + band + 59 * f;
   doc.setFont('helvetica', 'bold'); doc.setFontSize(15 * f);
   const nm = doc.splitTextToSize(pt(caseName(c)), bw - 6).slice(0, 2); doc.text(nm, bx + bw / 2, yy, { align: 'center' }); yy += nm.length * 6.2 * f;
