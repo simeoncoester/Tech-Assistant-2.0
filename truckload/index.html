@@ -295,19 +295,26 @@ const caseName = c => { const ty = typeOf(c); if (c.name) return c.name; const n
 const caseColor = c => c.color || typeOf(c).color || groupOf(typeOf(c)).color;
 const caseContent = c => c.content ?? typeOf(c).content ?? '';
 // Lage der Kiste: quer (Länge quer zum Truck), längs (gedreht), hochkant (gekippt: Höhe und Breite tauschen, nur wenn der Typ kippbar ist)
-const dimsOf = (c, tip = c.tip) => { const t = typeOf(c); return tip && t.tip ? { L: t.L, W: t.H, H: t.W } : { L: t.L, W: t.W, H: t.H }; };
+// Gekippt: Ist die Höhe nicht die längste Seite, wird die Kiste hochkant auf ihre schmale Stirnseite gestellt – die lange Kante zeigt nach oben, die Grundfläche wird zu Breite × Höhe.
+// Ist die Höhe schon die längste Seite (hohe Kiste), wird sie stattdessen flach auf den Rücken gelegt.
+function tipDims(ty) {
+  const hi = Math.max(ty.L, ty.W), lo = Math.min(ty.L, ty.W);
+  return ty.H < hi ? { L: lo, W: ty.H, H: hi } : { L: hi, W: ty.H, H: lo };
+}
+const dimsOf = (c, tip = c.tip) => { const t = typeOf(c); return tip && t.tip ? tipDims(t) : { L: t.L, W: t.W, H: t.H }; };
+const minH = ty => (ty.tip ? Math.min(ty.H, tipDims(ty).H) : ty.H);
 const fpOf = (c, rot = c.rot, tip = c.tip) => { const m = dimsOf(c, tip); return rot ? { w: m.W, d: m.L } : { w: m.L, d: m.W }; };
 const fp = c => fpOf(c);
-const tipName = ty => (ty.W >= ty.H ? 'hochkant' : 'flach');
+const tipName = ty => (ty.H < Math.max(ty.L, ty.W) ? 'hochkant' : 'flach');
 // Lage = Höhenstufe: so hoch wie eine gekippte Standardkiste (Kistentyp mit den meisten Kisten; gekippt = Breite wird zur Höhe). Pro Truck überschreibbar (t.lh).
 function stdType() {
   let best = null, bn = -1;
   for (const ty of S.types) { const n = S.cases.filter(c => c.typeId === ty.id).length; if (n > bn || (n === bn && ty.L * ty.W > best.L * best.W)) { best = ty; bn = n; } }
   return best;
 }
-const autoLH = () => { const ty = stdType(); return ty ? Math.min(ty.W, ty.H) : 760; };
+const autoLH = () => { const ty = stdType(); return ty ? Math.max(ty.L, ty.W, ty.H) : 1220; }; // Standardkiste hochkant
 const lhOf = t => (t.lh > 0 ? t.lh : autoLH());
-const maxTiers = t => Math.max(1, Math.floor(t.H / lhOf(t) + .001));
+const maxTiers = t => Math.max(1, Math.round(t.H / lhOf(t))); // angefangene Lage zählt ab der Hälfte
 const tierOf = c => { const t = truckById(c.truckId); return t ? Math.floor((stackInfo(c).base + 1) / lhOf(t)) + 1 : 0; };
 const tiersUsed = t => { const memo = new Map(); return Math.ceil(casesIn(t.id).reduce((m, c) => Math.max(m, stackInfo(c, memo).top), 0) / lhOf(t) - .02); };
 // Schätzung aus der Kistenmenge: Grundfläche × Höhenanteil (Kisten bis halbe Lagenhöhe stapeln sich innerhalb einer Lage), Füllgrad 85 %
@@ -315,16 +322,18 @@ function estimateTiers(trucks, cases) {
   const floor = trucks.reduce((s, t) => s + t.L * t.W * .85, 0), lh = lhOf(trucks[0]);
   let req = 0;
   for (const c of cases) {
-    const ty = typeOf(c), hs = ty.tip ? [ty.H, ty.W] : [ty.H];
+    const ty = typeOf(c), opts = [{ a: ty.L * ty.W, h: ty.H }];
+    if (ty.tip) { const d = tipDims(ty); opts.push({ a: d.L * d.W, h: d.H }); }
     let best = Infinity;
-    for (const hgt of hs) { const area = ty.L * (hgt === ty.H ? ty.W : ty.H); const u = hgt <= lh ? 1 / Math.max(1, Math.floor(lh / hgt)) : hgt / lh; best = Math.min(best, area * u); }
+    for (const o of opts) { const u = o.h <= lh ? 1 / Math.max(1, Math.floor(lh / o.h)) : o.h / lh; best = Math.min(best, o.a * u); }
     req += best;
   }
   // Kisten, die auch gekippt höher als eine Lage sind, brauchen mehrere Lagen
-  const tall = cases.reduce((m, c) => { const ty = typeOf(c); return Math.max(m, Math.ceil((ty.tip ? Math.min(ty.H, ty.W) : ty.H) / lh - .02)); }, 1);
+  const tall = cases.reduce((m, c) => { const ty = typeOf(c); return Math.max(m, Math.ceil(minH(ty) / lh - .02)); }, 1);
   return { n: Math.max(1, tall, Math.ceil(req / floor - .001)), pct: Math.round(req / floor * 100), lh, max: Math.min(...trucks.map(maxTiers)) };
 }
-let planCap = null; // beim Truckload-Vorschlag: höchste erlaubte Oberkante je Truck
+let planCap = null;
+let tipPref = false; // beim Vorschlag: kippbare Kisten bevorzugt hochkant stellen // beim Truckload-Vorschlag: höchste erlaubte Oberkante je Truck
 const orientName = c => (c.tip && typeOf(c).tip ? tipName(typeOf(c)) : c.rot ? 'längs' : 'quer');
 const casesIn = (tid, layer) => S.cases.filter(c => c.truckId === tid && (layer == null || c.layer === layer));
 const barsIn = (tid, layer) => S.bars.filter(b => b.truckId === tid && (layer == null || b.layer === layer));
@@ -383,7 +392,7 @@ function renderBar() {
     h('label', { class: 'f' }, 'Fahrzeug (' + t.name + ')', typeSel),
     h('label', { class: 'f' }, 'Anzahl Trucks', cnt),
     h('label', { class: 'f', title: 'Ebenen = was in der Ansicht übereinander steht' }, 'Ebenen', layerSel),
-    h('label', { class: 'f', title: 'Eine Lage ist so hoch wie eine gekippte Standardkiste (der Kistentyp mit den meisten Kisten). Leer lassen = automatisch.' }, `Lagenhöhe mm${t.lh > 0 ? '' : stdType() ? ' (' + stdType().name + ' gekippt)' : ''}`,
+    h('label', { class: 'f', title: 'Eine Lage ist so hoch wie eine hochkant gestellte Standardkiste (der Kistentyp mit den meisten Kisten). Leer lassen = automatisch.' }, `Lagenhöhe mm${t.lh > 0 ? '' : stdType() ? ' (' + stdType().name + ' hochkant)' : ''}`,
       h('input', { class: 'num', type: 'number', min: 100, step: 10, placeholder: fmt(autoLH()), value: t.lh > 0 ? t.lh : '', style: { width: '96px' }, onchange: e => { t.lh = +e.target.value > 0 ? +e.target.value : null; commit(); } })),
   );
   if (t.type === 'custom') {
@@ -728,7 +737,7 @@ function findSpot(t, c, layer, rot = c.rot, tip = c.tip) {
   if (f.w > t.W || f.d > t.L) return null;
   // Obergrenze beim Vorschlag: N Lagen; eine Kiste, die selbst (auch gekippt) höher ist, darf so weit hinausragen, wie sie selbst braucht – aber nur auf dem Boden
   let cap = planCap ? planCap[t.id] : null;
-  if (cap && layer === 1 && cap < t.H) { const lh = lhOf(t), mh = ty.tip ? Math.min(ty.H, ty.W) : ty.H; cap = Math.max(cap, Math.ceil(mh / lh - .02) * lh); }
+  if (cap && layer === 1 && cap < t.H) { const lh = lhOf(t), mh = minH(ty); cap = Math.max(cap, Math.ceil(mh / lh - .02) * lh); }
   if (cap && layer === 1 && hh > cap + 1) return null;
   const rects = casesIn(t.id, layer).filter(o => o.id !== c.id).map(rectOf);
   barsIn(t.id, layer).forEach(b => rects.push({ x: 0, y: b.y, w: t.W, d: BAR_T }));
@@ -763,7 +772,7 @@ function bestSpot(t, c, layers, tierFirst) {
   for (const layer of layers || Array.from({ length: t.layers }, (_, i) => i + 1)) for (const tip of tips) for (const rot of [!!c.rot, !c.rot]) {
     if (dimsOf(c, tip).H > t.H) continue;
     const s2 = findSpot(t, c, layer, rot, tip); if (!s2) continue;
-    let sc = (s2.y + s2.d) * 10 + layer + (rot === !!c.rot ? 0 : .5) + (tip ? 3000 : 0);
+    let sc = (s2.y + s2.d) * 10 + layer + (rot === !!c.rot ? 0 : .5) + ((tipPref && typeOf(c).tip ? !tip : tip) ? 3000 : 0);
     if (tierFirst) {
       let base = 0;
       if (layer > 1) { const r = { x: s2.x, y: s2.y, w: s2.w, d: s2.d }; for (const o of casesIn(t.id, layer - 1)) if (o.id !== c.id && overlap(r, rectOf(o))) base = Math.max(base, stackInfo(o, memo).top); }
@@ -793,7 +802,7 @@ const backEdge = (t, layer) => casesIn(t.id, layer).reduce((m, c) => Math.max(m,
 /* ---------- Truckload-Vorschlag ---------- */
 function estLine() {
   const e = estimateTiers([truck()], S.cases.filter(c => !c.truckId || c.truckId === S.active));
-  return h('div', { class: 'hint', style: { color: 'var(--text)' } }, `Schätzung für ${truck().name}: ${e.n} ${e.n === 1 ? 'Lage' : 'Lagen'} (Lagenhöhe ${fmt(e.lh)} mm, max. ${e.max})` + (e.pct >= 100 ? ` – Lage 1 wird voll (${e.pct} % der Grundfläche).` : ` – Lage 1 zu ${e.pct} % gefüllt.`) + ' Die App lädt mit so wenig Lagen wie möglich und kippt kippbare Kisten, wenn sie dadurch in eine Lage passen.');
+  return h('div', { class: 'hint', style: { color: 'var(--text)' } }, `Schätzung für ${truck().name}: ${e.n} ${e.n === 1 ? 'Lage' : 'Lagen'} (Lagenhöhe ${fmt(e.lh)} mm, max. ${e.max})` + (e.pct >= 100 ? ` – Lage 1 wird voll (${e.pct} % der Grundfläche).` : ` – Lage 1 zu ${e.pct} % gefüllt.`) + ' Die App lädt mit so wenig Lagen wie möglich und stellt kippbare Kisten hochkant, wenn das Grundfläche spart.');
 }
 function suggestDialog() {
   const ov = h('div', { class: 'ov' }), close = () => ov.remove();
@@ -824,21 +833,23 @@ function suggestLoad(list, replan, bars) {
   const restore = () => { const d = JSON.parse(snap); S.cases = d.cases; S.bars = d.bars; S.trucks = d.trucks; };
   const maxN = Math.max(...list.map(maxTiers));
   // kleinste Lagenzahl, mit der die meisten Kisten hineinpassen (begrenzt die Nutzlast, helfen mehr Lagen nicht)
-  const attempt = N => {
-    restore();
+  const attempt = (N, pref) => {
+    restore(); tipPref = pref;
     const lst = S.trucks.filter(t => ids.includes(t.id));
     planCap = Object.fromEntries(lst.map(t => [t.id, N >= maxN ? t.H : Math.min(t.H, N * lhOf(t))]));
     lst.forEach(t => { t.layers = 4; });
-    try { return planRun(lst, replan, bars); } finally { planCap = null; }
+    try { return planRun(lst, replan, bars); } finally { planCap = null; tipPref = false; }
   };
-  let res = null, bestN = 1, bestPlaced = -1;
-  for (let N = 1; N <= maxN; N++) {
-    const r = attempt(N); if (!r) break;
-    if (r.placed > bestPlaced) { bestPlaced = r.placed; bestN = N; }
-    if (!r.failed.length) break;
+  // pro Lagenzahl zwei Varianten: aufrecht bevorzugt, hochkant bevorzugt (spart Grundfläche); gewählt wird die kleinste Lagenzahl mit den meisten Kisten, bei Gleichstand aufrecht
+  const anyTip = S.cases.some(c => typeOf(c).tip);
+  let res = null, bestN = 1, bestPref = false, bestPlaced = -1, done = false;
+  for (let N = 1; N <= maxN && !done; N++) for (const pref of anyTip ? [false, true] : [false]) {
+    const r = attempt(N, pref); if (!r) { done = true; break; }
+    if (r.placed > bestPlaced) { bestPlaced = r.placed; bestN = N; bestPref = pref; }
+    if (!r.failed.length) { done = true; break; }
   }
   if (bestPlaced < 0) { restore(); render(); return; }
-  res = attempt(bestN);
+  res = attempt(bestN, bestPref);
   for (const t of S.trucks.filter(t => ids.includes(t.id))) {
     t.layers = Math.max(1, ...casesIn(t.id).map(c => c.layer));
     autoOrder(t);
@@ -1041,7 +1052,7 @@ function typeDialog(ty, groupId, special) {
     form.append(h('label', { class: 'f' }, 'Inhalt (optional)', ci));
     const st = h('input', { type: 'checkbox', checked: ty.stack !== false }); inputs.stack = st;
     const tp = h('input', { type: 'checkbox', checked: !!ty.tip }); inputs.tip = tp;
-    form.append(h('div', { class: 'row', style: { gap: '18px' } }, h('label', { class: 'chk' }, st, 'Stapelbar (darf etwas darauf stehen)'), h('label', { class: 'chk' }, tp, 'Kippbar (darf auf die Seite gekippt werden)')));
+    form.append(h('div', { class: 'row', style: { gap: '18px' } }, h('label', { class: 'chk' }, st, 'Stapelbar (darf etwas darauf stehen)'), h('label', { class: 'chk' }, tp, 'Kippbar (darf hochkant auf die Stirnseite gestellt werden)')));
     const palWrap = h('div', {});
     const drawPal = cur => { palWrap.innerHTML = ''; palWrap.append(h('span', { class: 'hint' }, 'Farbe (leer = Farbe der Kategorie)'), palette(cur, col => { d._color = col; drawPal(col); }, true)); };
     drawPal(ty.color); form.append(palWrap);
