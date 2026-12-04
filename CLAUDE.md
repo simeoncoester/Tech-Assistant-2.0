@@ -17,6 +17,10 @@ Der Projektinhaber kommuniziert auf **Deutsch**, oft per Diktat (Tippfehler wie 
 
 Externe Bibliotheken nur per CDN und erst bei Bedarf geladen: pdf.js, mammoth (Word), Tesseract.js 5.1.1 (Texterkennung), jsPDF 2.5.1. **Schriften lokal** (15.11.2026 (8), Datenschutz – keine Verbindung zu Google Fonts): `fonts/fonts.css` mit WOFF2-Dateien (Barlow 400/500/600, Barlow Condensed 500/600/700, je latin + latin-ext; Permanent Marker 400 latin), Lizenzen `fonts/OFL-Barlow.txt` und `fonts/LICENSE-PermanentMarker.txt`; `sw.js` cacht `fonts/fonts.css` (Cache `tech-assistent-v4`). Nie wieder Google-Fonts-Links einbauen.
 
+## Truckload Planer (`truckload/index.html`, seit 04.12.2026)
+
+Eigene App im selben Repo (eine Datei, Live-Adresse …/Tech-Assistant-2.0/truckload/), nur Deutsch. Ladeplanung für Veranstaltungstechnik-Trucks: Fahrzeugtypen `TRUCKS` (Innenmaße/Nutzlast als Richtwerte: Transporter, 7,5/12/18/26 t, 40 t Standard 13,6 × 2,48 × 2,7 m, Megatrailer 3,0 m, Gliederzug, eigene Maße), Anzahl Trucks, umbenennbare Trucks (Liste rechts neben dem Truck), Lagen 1–4 pro Truck. Kistenvorlagen `PRESETS` (Motorcase, Truckpack 1/4–1/2 = 22,5″/30″/45″ × 48″, Transflex (Maße geschätzt), Kabelcase, Distro, Moving-Head-, LED-, Line-Array-Cases …), Kategorien `S.groups`, Kistentypen `S.types` mit Menge → einzelne Kisten `S.cases` (umbenennbar, Farbe, Inhalt, „Zuerst benötigt“). Truck und Ablage im selben Maßstab `k` (px/mm). Ziehen mit Einrasten (`snap`) und Ausweichen (`nearestFree`), „In Truck laden“ (`findSpot`), Stapelprüfung (`stackInfo`, `warningsOf`), Ladebalken `S.bars`, Ladereihenfolge `truck.order` (▲▼, „Nach Position nummerieren“). PDF (jsPDF per CDN): Ladeplan pro Truck (Lagen nebeneinander + Ladeliste), Labels A6/A7/100×150. Speicher `localStorage truckload-v1`, Projektdatei `.truckload.json`.
+
 ## Release-Ablauf (bei jeder Änderung)
 
 1. `APP_VERSION` in `index.html` hochzählen, Format `'TT.MM.JJJJ (n)'` (steht unten auf der Startseite).

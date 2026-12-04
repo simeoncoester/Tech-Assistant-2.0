@@ -1,0 +1,1027 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f17">
+<title>Truckload Planer</title>
+<link rel="stylesheet" href="../fonts/fonts.css">
+<style>
+:root{
+  --bg:#0b0f17; --bg2:#111826; --panel:rgba(255,255,255,.045); --panel2:rgba(255,255,255,.08);
+  --line:rgba(255,255,255,.13); --text:#e8eef7; --muted:#9aa8bc; --accent:#4da3ff; --red:#e5484d; --ok:#3ecf8e; --warn:#f5a524;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px/1.35 Barlow,system-ui,-apple-system,sans-serif}
+body{overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+.btn{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:7px 12px;min-height:36px;white-space:nowrap}
+.btn:hover{background:var(--panel2)}
+.btn.sm{border-radius:10px;padding:4px 9px;min-height:30px;font-size:13px}
+.btn.solid{border:1.5px solid var(--accent);background:rgba(77,163,255,.14)}
+.btn.danger{border-color:rgba(229,72,77,.6)}
+.btn[aria-pressed=true]{border:1.5px solid var(--accent);background:rgba(77,163,255,.18)}
+input,select,textarea{background:rgba(0,0,0,.28);border:1px solid var(--line);border-radius:10px;padding:6px 9px;min-height:34px;min-width:0}
+select option{background:#1a2232}
+label.f{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted);min-width:0}
+label.f>input,label.f>select,label.f>textarea{color:var(--text);font-size:14px}
+h1{font:600 20px 'Barlow Condensed',sans-serif;letter-spacing:.04em;margin:0;text-transform:uppercase}
+h1 b{color:var(--accent)}
+h3{font:600 15px 'Barlow Condensed',sans-serif;letter-spacing:.05em;text-transform:uppercase;margin:0;color:var(--muted)}
+.muted{color:var(--muted)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+
+/* layout */
+#hdr{height:54px;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--line);background:var(--bg2)}
+#hdr .proj{max-width:240px;background:transparent;border-color:transparent;font-weight:600}
+#hdr .proj:focus{border-color:var(--line)}
+#hdr .sp{flex:1}
+#main{display:grid;grid-template-columns:minmax(0,1fr) 400px;height:calc(100% - 54px)}
+@media (max-width:1180px){#main{grid-template-columns:minmax(0,1fr) 340px}#trucks{width:124px}}
+#left{display:flex;flex-direction:column;min-width:0;min-height:0;border-right:1px solid var(--line)}
+#bar{padding:10px 14px;display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+#bar label.f .tsel{min-width:190px}
+#pbody>*{flex:none}
+#bar .num{width:70px}
+#work{flex:1;display:flex;min-height:0}
+#stagewrap{flex:1;position:relative;overflow:auto;min-width:0}
+#trucks{width:150px;border-left:1px solid var(--line);padding:10px 8px;overflow:auto;display:flex;flex-direction:column;gap:6px}
+.tk{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:12px;padding:7px 8px;background:var(--panel);text-align:left;width:100%}
+.tk .n{width:22px;height:22px;flex:none;border-radius:7px;display:grid;place-items:center;background:rgba(255,255,255,.1);font-size:12px;font-weight:600}
+.tk .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+.tk .s{display:block;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tk.on{border:1.5px solid var(--accent);background:rgba(77,163,255,.14)}
+.tk .ed{border:0;background:none;padding:2px 4px;color:var(--muted)}
+.layers{display:flex;gap:4px;flex-wrap:wrap}
+
+/* truck */
+.stage{position:relative;margin:0 auto;padding:30px 20px 30px 48px;width:max-content}
+.lbl-front,.lbl-door{position:absolute;left:48px;right:20px;text-align:center;font:600 12px 'Barlow Condensed';letter-spacing:.12em;color:var(--muted);text-transform:uppercase}
+.lbl-front{top:8px}.lbl-door{bottom:8px}
+.floor{position:relative;background:#151c29;outline:3px solid #5d6b82;outline-offset:0;box-shadow:0 0 0 6px rgba(0,0,0,.35),0 10px 30px rgba(0,0,0,.5)}
+.floor::before{content:'';position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.05) 1px,transparent 1px);background-size:var(--g) var(--g);pointer-events:none}
+.ruler{position:absolute;left:-40px;top:0;bottom:0;width:34px;pointer-events:none}
+.ruler i{position:absolute;right:0;width:8px;border-top:1px solid #6b7890}
+.ruler span{position:absolute;right:11px;font-size:10px;color:var(--muted);transform:translateY(-50%)}
+.cs{position:absolute;border-radius:3px;border:1.5px solid rgba(0,0,0,.55);box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 2px 4px rgba(0,0,0,.45);touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overflow:hidden;cursor:grab;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;line-height:1.05;padding:1px}
+.cs .no{font-weight:700}
+.cs .nm{font-size:.78em;opacity:.9;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cs.sel{outline:2.5px solid #fff;outline-offset:1px;z-index:5}
+.cs.warn{border:2px dashed var(--red)}
+.cs.prio::after{content:'!';position:absolute;top:1px;right:3px;font-weight:800;color:#fff;text-shadow:0 0 3px #000}
+.cs.below{opacity:.22;pointer-events:none;filter:grayscale(.4)}
+.cs.ghost{position:fixed;z-index:100;pointer-events:none;opacity:.9;box-shadow:0 8px 24px rgba(0,0,0,.6)}
+.cs.ghost.bad{outline:3px solid var(--red)}
+.cs.dragsrc{opacity:.25}
+.lb{position:absolute;left:-4px;right:-4px;background:repeating-linear-gradient(45deg,#f5c518 0 8px,#222 8px 16px);border-radius:2px;touch-action:none;cursor:ns-resize;box-shadow:0 1px 3px rgba(0,0,0,.6);z-index:4}
+.lb.sel{outline:2.5px solid #fff}
+.lb.below{opacity:.25;pointer-events:none}
+.scale{position:absolute;right:8px;bottom:8px;font-size:12px;color:var(--muted);background:rgba(0,0,0,.4);padding:3px 8px;border-radius:8px;pointer-events:none}
+.zoom{margin-left:auto;display:flex;gap:4px;align-items:center}
+.zoom>span{margin-left:6px}
+.stats{display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:13px;color:var(--muted);padding:6px 14px;border-top:1px solid var(--line)}
+.stats b{color:var(--text);font-weight:600}
+.meter{display:inline-block;width:80px;height:6px;border-radius:3px;background:rgba(255,255,255,.12);vertical-align:middle;overflow:hidden;margin-left:4px}
+.meter i{display:block;height:100%;background:var(--ok)}
+.meter.over i{background:var(--red)}
+
+/* panel */
+#panel{display:flex;flex-direction:column;min-height:0;background:var(--bg2)}
+#insp{padding:12px 14px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:8px}
+#insp:empty{display:none}
+.tabs{display:flex;gap:6px;padding:10px 14px 0}
+#pbody{flex:1;overflow:auto;padding:10px 14px 16px;display:flex;flex-direction:column;gap:10px}
+.grp{border:1px solid var(--line);border-radius:12px;background:var(--panel);overflow:hidden}
+.grp>.gh{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line)}
+.grp>.gh .gn{flex:1;font-weight:600}
+.dot{width:12px;height:12px;border-radius:4px;flex:none;border:1px solid rgba(0,0,0,.4)}
+.ty{display:flex;align-items:center;gap:8px;padding:7px 10px;border-top:1px solid rgba(255,255,255,.05);cursor:pointer}
+.ty:first-of-type{border-top:0}
+.ty:hover{background:rgba(255,255,255,.04)}
+.ty.on{background:rgba(77,163,255,.14)}
+.ty .tn{flex:1;min-width:0}
+.ty .tn small{display:block;color:var(--muted);font-size:12px}
+.ty .cnt{font-size:12px;color:var(--muted);white-space:nowrap}
+.tray{border:1px dashed var(--line);border-radius:12px;padding:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;min-height:90px;background:rgba(0,0,0,.15)}
+.tray.hot{border-color:var(--accent);background:rgba(77,163,255,.08)}
+.tray .cs{position:relative}
+.trayhd{display:flex;align-items:center;gap:8px}
+.trayhd h3{flex:1}
+.empty{color:var(--muted);font-size:13px;padding:6px}
+.ll{display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--line);border-radius:10px;background:var(--panel);cursor:pointer}
+.ll.on{border-color:var(--accent)}
+.ll .no{width:30px;text-align:center;font-weight:700}
+.ll .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ll .t small{color:var(--muted)}
+.ll.barrow{background:repeating-linear-gradient(45deg,rgba(245,197,24,.15) 0 8px,transparent 8px 16px)}
+.pal{display:flex;gap:5px;flex-wrap:wrap}
+.pal button{width:24px;height:24px;border-radius:7px;border:1px solid rgba(0,0,0,.5);padding:0}
+.pal button[aria-pressed=true]{outline:2px solid #fff;outline-offset:1px}
+.warnbox{color:#ffb4b6;font-size:13px;background:rgba(229,72,77,.12);border:1px solid rgba(229,72,77,.35);border-radius:10px;padding:6px 9px}
+.chk{display:flex;align-items:center;gap:7px;font-size:14px}
+.chk input{min-height:0;width:18px;height:18px}
+
+/* dialog */
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.55);display:grid;place-items:center;z-index:200;padding:14px}
+.dlg{background:#151d2b;border:1px solid var(--line);border-radius:14px;padding:16px;width:min(520px,100%);max-height:calc(100dvh - 28px);overflow:auto;display:flex;flex-direction:column;gap:10px;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+.dlg h2{margin:0;font:600 19px 'Barlow Condensed';letter-spacing:.04em;text-transform:uppercase}
+.dlg .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:4px}
+.hint{font-size:12px;color:var(--muted)}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1f2a3c;border:1px solid var(--line);padding:9px 16px;border-radius:12px;z-index:300;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+
+@media (max-width:760px){
+  body{overflow:auto}
+  #main{display:block;height:auto}
+  #left{border-right:0}
+  #work{flex:none;height:72vh}
+  #trucks{width:120px}
+  #panel{border-top:1px solid var(--line)}
+  #pbody{overflow:visible}
+  #hdr{flex-wrap:wrap;height:auto;padding:8px 10px;row-gap:6px}
+  #hdr .proj{max-width:150px}
+}
+@media (max-width:560px){
+  #bar label.f .tsel{min-width:150px}
+  #trucks{width:96px;padding:8px 5px}
+  .tk .s{display:none}
+  .tk .n{display:none}
+  .tk .t{white-space:normal;font-size:12px;overflow-wrap:anywhere}
+  .tk{padding:6px}
+}
+</style>
+</head>
+<body>
+<header id="hdr">
+  <h1>Truck<b>load</b></h1>
+  <input class="proj" id="proj" aria-label="Projektname" placeholder="Projektname">
+  <span class="sp"></span>
+  <button class="btn sm" id="bFile">Projekt ▾</button>
+  <button class="btn sm solid" id="bPdf">PDF Ladeplan</button>
+  <button class="btn sm solid" id="bLbl">Labels drucken</button>
+</header>
+<div id="main">
+  <section id="left">
+    <div id="bar"></div>
+    <div id="work">
+      <div id="stagewrap"></div>
+      <nav id="trucks" aria-label="Trucks"></nav>
+    </div>
+    <div class="stats" id="stats"></div>
+  </section>
+  <aside id="panel">
+    <div id="insp"></div>
+    <div class="tabs" id="tabs"></div>
+    <div id="pbody"></div>
+  </aside>
+</div>
+<script>
+'use strict';
+/* ---------- Stammdaten ---------- */
+// Innenmaße Laderaum in mm (Richtwerte, je nach Aufbau abweichend), Nutzlast in kg
+const TRUCKS = [
+  { key: 'van',  name: 'Transporter 3,5 t',        L: 4300,  W: 1780, H: 1900, kg: 1000,  layers: 2 },
+  { key: 't75',  name: '7,5 Tonner Koffer',         L: 6100,  W: 2480, H: 2350, kg: 2400,  layers: 2 },
+  { key: 't12',  name: '12 Tonner Koffer',          L: 7300,  W: 2480, H: 2500, kg: 5000,  layers: 2 },
+  { key: 't18',  name: '18 Tonner Koffer',          L: 8200,  W: 2480, H: 2600, kg: 8000,  layers: 3 },
+  { key: 't26',  name: '26 Tonner (3 Achsen)',      L: 9600,  W: 2480, H: 2700, kg: 13000, layers: 3 },
+  { key: 'semi', name: '40 Tonner Sattel Standard', L: 13600, W: 2480, H: 2700, kg: 24000, layers: 3 },
+  { key: 'mega', name: '40 Tonner Megatrailer',     L: 13600, W: 2480, H: 3000, kg: 24000, layers: 3 },
+  { key: 'jumbo',name: 'Gliederzug (je Teil 7,7 m)',L: 7700,  W: 2480, H: 3000, kg: 12000, layers: 3 },
+  { key: 'custom', name: 'Eigene Maße',             L: 8000,  W: 2450, H: 2500, kg: 10000, layers: 2 },
+];
+// Typische Kistenmaße L × B × H in mm, Gewicht in kg (Richtwerte, bitte an den eigenen Bestand anpassen)
+const PRESETS = [
+  ['Rigging', 'Motorcase 1× Kettenzug', 650, 650, 800, 100],
+  ['Rigging', 'Motorcase 2× Kettenzug', 1220, 760, 800, 200],
+  ['Rigging', 'Motorcase 4× Kettenzug', 1220, 1140, 800, 380],
+  ['Rigging', 'Truss 3 m (Dolly, 4 Stk.)', 3000, 800, 700, 160],
+  ['Rigging', 'Truss 2 m (Dolly, 4 Stk.)', 2000, 800, 700, 110],
+  ['Rigging', 'Rigging-Material Case', 1200, 600, 700, 140],
+  ['Allgemein', 'Transflex', 1200, 800, 760, 90],
+  ['Allgemein', 'Truckpack 1/4 (22,5″)', 1220, 570, 760, 60],
+  ['Allgemein', 'Truckpack 1/3 (30″)', 1220, 760, 760, 70],
+  ['Allgemein', 'Truckpack 1/2 (45″)', 1220, 1140, 760, 90],
+  ['Allgemein', 'Tourcase hoch', 1200, 600, 1000, 90],
+  ['Allgemein', 'Werkzeugcase', 800, 600, 900, 80],
+  ['Allgemein', 'Europalette', 1200, 800, 1000, 300],
+  ['Allgemein', 'Gitterbox', 1240, 835, 970, 250],
+  ['Kabel & Strom', 'Kabelcase groß', 1200, 600, 600, 150],
+  ['Kabel & Strom', 'Kabelcase klein', 800, 600, 600, 90],
+  ['Kabel & Strom', 'Stromverteiler (Distro)', 800, 600, 1000, 150],
+  ['Kabel & Strom', 'Multicore-Trommel Case', 800, 800, 800, 160],
+  ['Licht', 'Moving-Head-Case 2 Stk.', 1000, 600, 900, 110],
+  ['Licht', 'Moving-Head-Case 4 Stk.', 1200, 1000, 900, 210],
+  ['Licht', 'Scheinwerfer-Case 6 Stk.', 1200, 600, 700, 120],
+  ['Licht', 'Lichtpult-Case', 1500, 900, 450, 90],
+  ['Audio', 'Line-Array Dolly (4 Boxen)', 1200, 700, 1200, 320],
+  ['Audio', 'Subwoofer auf Rollbrett', 1200, 800, 600, 120],
+  ['Audio', 'Monitor-Case 2 Stk.', 1000, 700, 700, 90],
+  ['Audio', 'Amp-Rack 19″ 12 HE', 800, 600, 800, 140],
+  ['Audio', 'Rack-Case 19″ 20 HE', 800, 600, 1150, 120],
+  ['Audio', 'FOH-Pult-Case', 1600, 900, 450, 110],
+  ['Video', 'LED-Wand-Case (8 Module)', 1200, 600, 1100, 220],
+  ['Video', 'Bildschirm-Case 55″', 1400, 400, 950, 70],
+  ['Video', 'Projektor-Case', 900, 700, 600, 90],
+];
+const COLORS = ['#e5484d','#f76b15','#f5c518','#3ecf8e','#12a594','#4da3ff','#3e63dd','#8e4ec6','#d6409f','#a18072','#8b98ab','#e8eef7'];
+const DEF_GROUPS = [['Licht','#f5c518'],['Audio','#4da3ff'],['Video','#8e4ec6'],['Rigging','#f76b15'],['Strom & Kabel','#e5484d'],['Backline','#3ecf8e'],['Sondergrößen','#8b98ab']];
+const BAR_T = 60; // Ladebalken-Dicke in mm
+const KEY = 'truckload-v1';
+
+/* ---------- Zustand ---------- */
+const uid = () => Math.random().toString(36).slice(2, 10);
+function freshTruck(n, key = 't75') {
+  const p = TRUCKS.find(t => t.key === key);
+  return { id: uid(), name: 'Truck ' + n, type: key, L: p.L, W: p.W, H: p.H, kg: p.kg, layers: p.layers, order: [] };
+}
+function freshState() {
+  return { v: 1, project: '', trucks: [freshTruck(1)], active: null, layer: 1, zoom: 1,
+    groups: DEF_GROUPS.map(([name, color]) => ({ id: uid(), name, color })), types: [], cases: [], bars: [] };
+}
+let S;
+try { S = JSON.parse(localStorage.getItem(KEY)); } catch { S = null; }
+if (!S || !S.trucks) S = freshState();
+normalize();
+function normalize() {
+  S.trucks ||= []; if (!S.trucks.length) S.trucks.push(freshTruck(1));
+  S.trucks.forEach(t => { t.order ||= []; t.layers ||= 1; });
+  S.groups ||= []; S.types ||= []; S.cases ||= []; S.bars ||= [];
+  if (!S.trucks.some(t => t.id === S.active)) S.active = S.trucks[0].id;
+  S.zoom ||= 1; S.layer ||= 1;
+}
+let saveT;
+function save() { clearTimeout(saveT); saveT = setTimeout(() => localStorage.setItem(KEY, JSON.stringify(S)), 150); }
+let sel = null;            // { kind: 'case'|'bar', id }
+let tab = 'kisten';
+let trayFilter = 'all';    // 'all' | typeId
+let k = .05;               // px pro mm (gemeinsamer Maßstab für Truck und Kisten)
+
+/* ---------- Helfer ---------- */
+const $ = s => document.querySelector(s);
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [a, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (a.startsWith('on')) el.addEventListener(a.slice(2), v);
+    else if (a === 'style' && typeof v === 'object') Object.assign(el.style, v);
+    else if (a === 'html') el.innerHTML = v;
+    else el.setAttribute(a, v === true ? (a.startsWith('aria-') ? 'true' : '') : v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) el.append(c instanceof Node ? c : String(c));
+  return el;
+}
+const truck = () => S.trucks.find(t => t.id === S.active);
+const truckById = id => S.trucks.find(t => t.id === id);
+const typeOf = c => S.types.find(t => t.id === c.typeId) || { name: '?', L: 600, W: 600, H: 600, kg: 0, color: '#8b98ab', stack: true };
+const groupOf = ty => S.groups.find(g => g.id === ty.groupId) || { name: '–', color: '#8b98ab' };
+const caseName = c => { const ty = typeOf(c); if (c.name) return c.name; const n = S.cases.filter(x => x.typeId === c.typeId).length; return n > 1 ? `${ty.name} ${c.idx}` : ty.name; };
+const caseColor = c => c.color || typeOf(c).color || groupOf(typeOf(c)).color;
+const caseContent = c => c.content ?? typeOf(c).content ?? '';
+const fp = c => { const t = typeOf(c); return c.rot ? { w: t.W, d: t.L } : { w: t.L, d: t.W }; };
+const casesIn = (tid, layer) => S.cases.filter(c => c.truckId === tid && (layer == null || c.layer === layer));
+const barsIn = (tid, layer) => S.bars.filter(b => b.truckId === tid && (layer == null || b.layer === layer));
+const fmt = n => Math.round(n).toLocaleString('de-DE');
+const fmtM = mm => (mm / 1000).toLocaleString('de-DE', { maximumFractionDigits: 2 }) + ' m';
+function ink(hex) { const n = parseInt(hex.slice(1), 16); const r = n >> 16, g = n >> 8 & 255, b = n & 255; return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#111' : '#fff'; }
+function rgb(hex) { const n = parseInt(hex.slice(1), 16); return [n >> 16, n >> 8 & 255, n & 255]; }
+const overlap = (a, b, tol = 1) => a.x < b.x + b.w - tol && b.x < a.x + a.w - tol && a.y < b.y + b.d - tol && b.y < a.y + a.d - tol;
+const rectOf = c => ({ x: c.x, y: c.y, ...fp(c) });
+function toast(msg) { const t = h('div', { class: 'toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 2400); }
+function commit() { save(); render(); }
+
+/* Stapelhöhe: Unterkante = höchste Oberkante der darunterliegenden Kisten */
+function stackInfo(c, memo = new Map()) {
+  if (memo.has(c.id)) return memo.get(c.id);
+  let base = 0, support = c.layer <= 1, soft = false;
+  if (c.layer > 1) {
+    const r = rectOf(c);
+    for (const o of casesIn(c.truckId, c.layer - 1)) {
+      if (!overlap(r, rectOf(o))) continue;
+      support = true;
+      base = Math.max(base, stackInfo(o, memo).top);
+      if (typeOf(o).stack === false) soft = true;
+    }
+  }
+  const res = { base, top: base + typeOf(c).H, support, soft };
+  memo.set(c.id, res);
+  return res;
+}
+function warningsOf(c, memo) {
+  const t = truckById(c.truckId); if (!t) return [];
+  const w = [], f = fp(c), si = stackInfo(c, memo);
+  if (c.x < 0 || c.y < 0 || c.x + f.w > t.W + 1 || c.y + f.d > t.L + 1) w.push('ragt über die Ladefläche hinaus');
+  const r = rectOf(c);
+  if (casesIn(t.id, c.layer).some(o => o.id !== c.id && overlap(r, rectOf(o)))) w.push('überschneidet sich mit einer anderen Kiste');
+  if (barsIn(t.id, c.layer).some(b => r.y < b.y + BAR_T - 1 && b.y < r.y + r.d - 1)) w.push('liegt auf einem Ladebalken');
+  if (si.top > t.H) w.push(`zu hoch: Oberkante ${fmt(si.top)} mm, Laderaum ${fmt(t.H)} mm`);
+  if (!si.support) w.push(`steht in Lage ${c.layer} ohne Kiste darunter`);
+  if (si.soft) w.push('steht auf einer nicht stapelbaren Kiste');
+  return w;
+}
+
+/* ---------- Render ---------- */
+function render() {
+  $('#proj').value = S.project || '';
+  renderBar(); renderTrucks(); renderStage(); renderStats(); renderInsp(); renderTabs(); renderPanel();
+}
+function renderBar() {
+  const t = truck(), bar = $('#bar'); bar.innerHTML = '';
+  const typeSel = h('select', { class: 'tsel', onchange: e => setTruckType(e.target.value) },
+    TRUCKS.map(p => h('option', { value: p.key, selected: p.key === t.type }, p.name)));
+  const cnt = h('input', { class: 'num', type: 'number', min: 1, max: 30, value: S.trucks.length, onchange: e => setTruckCount(+e.target.value) });
+  const layerSel = h('select', { onchange: e => setLayers(+e.target.value) }, [1, 2, 3, 4].map(n => h('option', { value: n, selected: n === t.layers }, n + (n > 1 ? ' Lagen' : ' Lage'))));
+  bar.append(
+    h('label', { class: 'f' }, 'Fahrzeug (' + t.name + ')', typeSel),
+    h('label', { class: 'f' }, 'Anzahl Trucks', cnt),
+    h('label', { class: 'f' }, 'Lagen', layerSel),
+  );
+  if (t.type === 'custom') {
+    const dim = (lab, key) => h('label', { class: 'f' }, lab, h('input', { class: 'num', type: 'number', min: 500, step: 10, value: t[key], style: { width: '86px' }, onchange: e => { t[key] = Math.max(300, +e.target.value || t[key]); commit(); } }));
+    bar.append(dim('Länge mm', 'L'), dim('Breite mm', 'W'), dim('Höhe mm', 'H'), dim('Nutzlast kg', 'kg'));
+  } else {
+    bar.append(h('span', { class: 'muted', style: { fontSize: '13px', paddingBottom: '8px' } }, `Innen ${fmt(t.L)} × ${fmt(t.W)} × ${fmt(t.H)} mm`));
+  }
+  if (t.layers > 1) {
+    bar.append(h('div', { class: 'f' }, h('span', { class: 'muted', style: { fontSize: '12px' } }, 'Lage bearbeiten'),
+      h('div', { class: 'layers' }, Array.from({ length: t.layers }, (_, i) => h('button', { class: 'btn sm', 'aria-pressed': S.layer === i + 1, onclick: () => { S.layer = i + 1; sel = null; commit(); } }, 'Lage ' + (i + 1))))));
+  }
+  bar.append(h('button', { class: 'btn sm', style: { marginLeft: 'auto' }, onclick: addBar }, '+ Ladebalken'));
+}
+function renderTrucks() {
+  const nav = $('#trucks'); nav.innerHTML = '';
+  nav.append(h('h3', { style: { fontSize: '12px', padding: '0 2px 2px' } }, 'Trucks'));
+  S.trucks.forEach((t, i) => {
+    const n = casesIn(t.id).length;
+    nav.append(h('div', { class: 'tk' + (t.id === S.active ? ' on' : ''), role: 'button', tabindex: 0,
+      onclick: () => { S.active = t.id; S.layer = Math.min(S.layer, t.layers); sel = null; commit(); },
+      ondblclick: () => renameTruck(t) },
+      h('span', { class: 'n' }, i + 1),
+      h('span', { class: 't' }, t.name, h('span', { class: 's' }, n + ' Kisten')),
+      h('button', { class: 'ed', title: 'Umbenennen', 'aria-label': 'Umbenennen', onclick: e => { e.stopPropagation(); renameTruck(t); } }, '✎')));
+  });
+}
+function renderStage() {
+  const t = truck(), wrap = $('#stagewrap');
+  const keepScroll = [wrap.scrollLeft, wrap.scrollTop];
+  wrap.innerHTML = '';
+  const availH = Math.max(200, wrap.clientHeight - 64), availW = Math.max(120, wrap.clientWidth - 76);
+  k = Math.min(availH / t.L, availW / t.W) * S.zoom;
+  const stage = h('div', { class: 'stage' });
+  const floor = h('div', { class: 'floor', id: 'floor', style: { width: t.W * k + 'px', height: t.L * k + 'px', '--g': 500 * k + 'px' } });
+  floor.style.setProperty('--g', 500 * k + 'px');
+  const ruler = h('div', { class: 'ruler' });
+  for (let m = 0; m <= t.L; m += 1000) { ruler.append(h('i', { style: { top: m * k + 'px' } })); if (m) ruler.append(h('span', { style: { top: m * k + 'px' } }, m / 1000 + ' m')); }
+  floor.append(ruler);
+  const memo = new Map();
+  // tiefere Lage blass darunter
+  if (S.layer > 1) {
+    for (const c of casesIn(t.id, S.layer - 1)) floor.append(caseEl(c, 'below', memo));
+    for (const b of barsIn(t.id, S.layer - 1)) floor.append(barEl(b, true));
+  }
+  for (const c of casesIn(t.id, S.layer)) floor.append(caseEl(c, '', memo));
+  for (const b of barsIn(t.id, S.layer)) floor.append(barEl(b));
+  floor.addEventListener('pointerdown', e => { if (e.target === floor) { sel = null; render(); } });
+  stage.append(h('div', { class: 'lbl-front' }, '▲ Front / Stirnwand'), floor, h('div', { class: 'lbl-door' }, 'Ladetüren ▼'));
+  wrap.append(stage);
+  [wrap.scrollLeft, wrap.scrollTop] = keepScroll;
+}
+function caseFace(el, c, w, d) {
+  const col = caseColor(c), nr = loadNo(c);
+  el.style.width = w * k + 'px'; el.style.height = d * k + 'px';
+  el.style.background = `linear-gradient(180deg, rgba(255,255,255,.18), rgba(0,0,0,.12)), ${col}`;
+  el.style.color = ink(col);
+  const px = Math.min(w, d) * k;
+  el.style.fontSize = Math.max(8, Math.min(15, px / 3.2)) + 'px';
+  el.innerHTML = '';
+  if (nr) el.append(h('span', { class: 'no' }, nr));
+  if (Math.min(w, d) * k > 26 && w * k > 44) el.append(h('span', { class: 'nm' }, caseName(c)));
+  el.title = `${caseName(c)} – ${typeOf(c).L}×${typeOf(c).W}×${typeOf(c).H} mm`;
+}
+function caseEl(c, extra, memo) {
+  const f = fp(c);
+  const el = h('div', { class: 'cs ' + extra, 'data-id': c.id });
+  caseFace(el, c, f.w, f.d);
+  el.style.left = c.x * k + 'px'; el.style.top = c.y * k + 'px';
+  if (extra !== 'below') {
+    if (sel?.kind === 'case' && sel.id === c.id) el.classList.add('sel');
+    if (warningsOf(c, memo).length) el.classList.add('warn');
+    if (c.prio) el.classList.add('prio');
+    el.addEventListener('pointerdown', e => dragCase(e, c));
+  }
+  return el;
+}
+function barEl(b, below) {
+  const el = h('div', { class: 'lb' + (below ? ' below' : '') + (sel?.kind === 'bar' && sel.id === b.id ? ' sel' : ''), title: 'Ladebalken', style: { top: b.y * k + 'px', height: Math.max(5, BAR_T * k) + 'px' } });
+  if (!below) el.addEventListener('pointerdown', e => dragBar(e, b));
+  return el;
+}
+function renderStats() {
+  const t = truck(), cs = casesIn(t.id), kg = cs.reduce((s, c) => s + (+typeOf(c).kg || 0), 0);
+  const area = casesIn(t.id, 1).reduce((s, c) => { const f = fp(c); return s + f.w * f.d; }, 0) / (t.L * t.W) * 100;
+  const maxY = casesIn(t.id, 1).reduce((m, c) => Math.max(m, c.y + fp(c).d), 0);
+  const memo = new Map(), nw = cs.filter(c => warningsOf(c, memo).length).length;
+  const pct = t.kg ? kg / t.kg * 100 : 0;
+  $('#stats').innerHTML = '';
+  $('#stats').append(
+    h('span', {}, 'Kisten ', h('b', {}, cs.length)),
+    h('span', {}, 'Gewicht ', h('b', {}, fmt(kg) + ' / ' + fmt(t.kg) + ' kg'), h('span', { class: 'meter' + (pct > 100 ? ' over' : '') }, h('i', { style: { width: Math.min(100, pct) + '%' } }))),
+    h('span', {}, 'Boden belegt ', h('b', {}, Math.round(area) + ' %')),
+    h('span', {}, 'Ladelänge genutzt ', h('b', {}, fmtM(maxY) + ' von ' + fmtM(t.L))),
+    ...(nw ? [h('span', { style: { color: '#ffb4b6' } }, '⚠ ' + nw + ' Kiste(n) mit Hinweis')] : []),
+    h('span', { class: 'zoom' },
+      h('button', { class: 'btn sm', 'aria-label': 'Verkleinern', onclick: () => { S.zoom = Math.max(.5, S.zoom / 1.25); commit(); } }, '−'),
+      h('button', { class: 'btn sm', onclick: () => { S.zoom = 1; commit(); } }, 'Einpassen'),
+      h('button', { class: 'btn sm', 'aria-label': 'Vergrößern', onclick: () => { S.zoom = Math.min(5, S.zoom * 1.25); commit(); } }, '+'),
+      h('span', {}, `Maßstab ≈ 1:${fmt(Math.round(96 / 25.4 / k / 5) * 5)}`)));
+}
+function loadNo(c) { const t = truckById(c.truckId); if (!t) return 0; const i = t.order.indexOf(c.id); return i < 0 ? 0 : i + 1; }
+
+/* ---------- Inspector ---------- */
+function palette(cur, onPick, withDefault) {
+  return h('div', { class: 'pal' },
+    withDefault ? h('button', { title: 'Farbe des Kistentyps', 'aria-label': 'Standardfarbe', 'aria-pressed': !cur, style: { background: 'repeating-linear-gradient(45deg,#555 0 4px,#333 4px 8px)' }, onclick: () => onPick(null) }) : null,
+    COLORS.map(col => h('button', { 'aria-label': 'Farbe ' + col, 'aria-pressed': cur === col, style: { background: col }, onclick: () => onPick(col) })));
+}
+function renderInsp() {
+  const box = $('#insp'); box.innerHTML = '';
+  if (!sel) return;
+  if (sel.kind === 'bar') {
+    const b = S.bars.find(x => x.id === sel.id); if (!b) { sel = null; return; }
+    const t = truckById(b.truckId);
+    box.append(h('div', { class: 'row' }, h('h3', { style: { flex: 1 } }, 'Ladebalken'), h('button', { class: 'btn sm', onclick: () => { sel = null; render(); } }, '×')),
+      h('div', { class: 'muted', style: { fontSize: '13px' } }, `Lage ${b.layer} · ${fmtM(b.y)} ab Stirnwand`),
+      h('div', { class: 'row' },
+        t.layers > 1 ? h('select', { onchange: e => { b.layer = +e.target.value; S.layer = b.layer; commit(); } }, Array.from({ length: t.layers }, (_, i) => h('option', { value: i + 1, selected: b.layer === i + 1 }, 'Lage ' + (i + 1)))) : null,
+        h('button', { class: 'btn sm danger', onclick: () => { S.bars = S.bars.filter(x => x !== b); sel = null; commit(); } }, 'Ladebalken löschen')));
+    return;
+  }
+  const c = S.cases.find(x => x.id === sel.id); if (!c) { sel = null; return; }
+  const ty = typeOf(c), t = truckById(c.truckId), warns = t ? warningsOf(c) : [];
+  const si = t ? stackInfo(c) : null;
+  box.append(
+    h('div', { class: 'row' }, h('span', { class: 'dot', style: { background: caseColor(c) } }), h('h3', { style: { flex: 1 } }, t ? `Lade-Nr. ${loadNo(c)} · Entlade-Nr. ${t.order.length - loadNo(c) + 1}` : 'Noch nicht geladen'),
+      h('button', { class: 'btn sm', 'aria-label': 'Auswahl schließen', onclick: () => { sel = null; render(); } }, '×')),
+    h('label', { class: 'f' }, 'Name dieser Kiste', h('input', { class: 'no-i18n', value: caseName(c), onchange: e => { const v = e.target.value.trim(); c.name = v && v !== caseName({ ...c, name: '' }) ? v : ''; commit(); } })),
+    h('label', { class: 'f' }, 'Inhalt / Notiz', h('input', { value: caseContent(c), placeholder: 'z. B. 2× Kettenzug 1 t, 20 m', onchange: e => { c.content = e.target.value; commit(); } })),
+    h('div', { class: 'muted', style: { fontSize: '13px' } }, `${ty.name} · ${fmt(ty.L)} × ${fmt(ty.W)} × ${fmt(ty.H)} mm · ${fmt(ty.kg || 0)} kg` + (si && c.layer > 1 ? ` · steht auf ${fmt(si.base)} mm` : '')),
+    palette(c.color, col => { c.color = col; commit(); }, true),
+    h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: !!c.prio, onchange: e => { c.prio = e.target.checked; commit(); } }), 'Zuerst benötigt (als Letztes laden)'),
+    t ? h('div', { class: 'row' },
+      h('button', { class: 'btn sm', onclick: () => rotate(c) }, '⟳ Drehen'),
+      t.layers > 1 ? h('select', { 'aria-label': 'Lage', onchange: e => { c.layer = +e.target.value; S.layer = c.layer; commit(); } }, Array.from({ length: t.layers }, (_, i) => h('option', { value: i + 1, selected: c.layer === i + 1 }, 'Lage ' + (i + 1)))) : null,
+      h('button', { class: 'btn sm', title: 'Früher laden', onclick: () => moveOrder(c, -1) }, '▲'),
+      h('button', { class: 'btn sm', title: 'Später laden', onclick: () => moveOrder(c, 1) }, '▼'),
+      h('button', { class: 'btn sm danger', onclick: () => unplace(c) }, 'Ausladen')) :
+      h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => rotate(c) }, '⟳ Drehen'),
+        h('button', { class: 'btn sm solid', onclick: () => autoPlace(c) }, `In ${truck().name} laden` + (truck().layers > 1 ? ` (Lage ${S.layer})` : '')),
+        h('span', { class: 'hint' }, 'oder in den Truck ziehen')),
+    warns.length ? h('div', { class: 'warnbox' }, warns.map(w => h('div', {}, '⚠ ' + w))) : null);
+}
+
+/* ---------- Panel ---------- */
+function renderTabs() {
+  const tb = $('#tabs'); tb.innerHTML = '';
+  tb.append(h('button', { class: 'btn sm', 'aria-pressed': tab === 'kisten', onclick: () => { tab = 'kisten'; render(); } }, 'Kisten'),
+    h('button', { class: 'btn sm', 'aria-pressed': tab === 'liste', onclick: () => { tab = 'liste'; render(); } }, 'Ladereihenfolge'));
+}
+function renderPanel() {
+  const pb = $('#pbody'); const st = pb.scrollTop; pb.innerHTML = '';
+  if (tab === 'liste') renderList(pb); else renderLibrary(pb);
+  pb.scrollTop = st;
+}
+function renderLibrary(pb) {
+  pb.append(h('div', { class: 'row' },
+    h('button', { class: 'btn sm solid', onclick: () => typeDialog() }, '+ Kistentyp'),
+    h('button', { class: 'btn sm', onclick: () => typeDialog(null, S.groups.find(g => g.name === 'Sondergrößen')?.id, true) }, '+ Sondergröße'),
+    h('button', { class: 'btn sm', onclick: groupDialog }, '+ Kategorie')));
+  for (const g of S.groups) {
+    const types = S.types.filter(t => t.groupId === g.id);
+    const box = h('div', { class: 'grp' });
+    box.append(h('div', { class: 'gh' }, h('span', { class: 'dot', style: { background: g.color } }), h('span', { class: 'gn' }, g.name),
+      h('button', { class: 'btn sm', title: 'Kistentyp in dieser Kategorie', onclick: () => typeDialog(null, g.id, g.name === 'Sondergrößen') }, '+'),
+      h('button', { class: 'btn sm', title: 'Kategorie bearbeiten', 'aria-label': 'Kategorie bearbeiten', onclick: () => groupDialog(g) }, '⋯')));
+    if (!types.length) box.append(h('div', { class: 'empty' }, 'Noch keine Kisten.'));
+    for (const ty of types) {
+      const all = S.cases.filter(c => c.typeId === ty.id), loaded = all.filter(c => c.truckId).length;
+      box.append(h('div', { class: 'ty' + (trayFilter === ty.id ? ' on' : ''), onclick: () => { trayFilter = trayFilter === ty.id ? 'all' : ty.id; render(); } },
+        h('span', { class: 'dot', style: { background: ty.color || g.color } }),
+        h('span', { class: 'tn' }, ty.name, h('small', {}, `${fmt(ty.L)} × ${fmt(ty.W)} × ${fmt(ty.H)} mm` + (ty.content ? ' · ' + ty.content : ''))),
+        h('span', { class: 'cnt' }, loaded + ' / ' + all.length),
+        h('button', { class: 'btn sm', 'aria-label': 'Kistentyp bearbeiten', onclick: e => { e.stopPropagation(); typeDialog(ty); } }, '✎')));
+    }
+    pb.append(box);
+  }
+  // Ablage mit den noch nicht geladenen Kisten, im selben Maßstab wie der Truck
+  const ty = S.types.find(t => t.id === trayFilter);
+  const list = S.cases.filter(c => !c.truckId && (!ty || c.typeId === ty.id));
+  const tray = h('div', { class: 'tray', id: 'tray' });
+  if (!list.length) tray.append(h('div', { class: 'empty' }, S.types.length ? (ty ? 'Alle Kisten dieses Typs sind geladen.' : 'Alle Kisten sind geladen.') : 'Lege oben einen Kistentyp an – die Kisten erscheinen dann hier und lassen sich in den Truck ziehen.'));
+  for (const c of list) {
+    const f = fp(c), el = h('div', { class: 'cs' + (sel?.id === c.id ? ' sel' : '') + (c.prio ? ' prio' : ''), 'data-id': c.id });
+    caseFace(el, c, f.w, f.d);
+    el.addEventListener('pointerdown', e => dragCase(e, c));
+    tray.append(el);
+  }
+  const trayBox = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px', order: -1 } },
+    h('div', { class: 'trayhd' }, h('h3', {}, 'Zu laden' + (ty ? ' · ' + ty.name : '') + ` (${list.length})`),
+      ty ? h('button', { class: 'btn sm', onclick: () => { trayFilter = 'all'; render(); } }, 'Alle zeigen') : null),
+    tray, h('div', { class: 'hint' }, 'Gleicher Maßstab wie der Truck. Ziehen = laden · antippen = auswählen · doppelt tippen = drehen · zurück in die Ablage ziehen = ausladen.'));
+  pb.prepend(trayBox);
+}
+function renderList(pb) {
+  const t = truck();
+  pb.append(h('div', { class: 'row' },
+    h('button', { class: 'btn sm', onclick: () => { autoOrder(t); commit(); toast('Nach Position nummeriert'); } }, 'Nach Position nummerieren'),
+    h('span', { class: 'hint' }, 'Lade-Nr. 1 kommt zuerst hinein (an die Stirnwand), die letzte Nummer zuletzt an die Türen.')));
+  const rows = orderedRows(t);
+  if (!rows.length) pb.append(h('div', { class: 'empty' }, 'Dieser Truck ist noch leer.'));
+  for (const r of rows) {
+    if (r.bar) { pb.append(h('div', { class: 'll barrow', onclick: () => { sel = { kind: 'bar', id: r.bar.id }; S.layer = r.bar.layer; render(); } }, h('span', { class: 'no' }, '—'), h('span', { class: 't' }, 'Ladebalken ', h('small', {}, `Lage ${r.bar.layer} · ${fmtM(r.bar.y)}`)))); continue; }
+    const c = r.c, n = loadNo(c);
+    pb.append(h('div', { class: 'll' + (sel?.id === c.id ? ' on' : ''), onclick: () => { sel = { kind: 'case', id: c.id }; S.layer = c.layer; render(); } },
+      h('span', { class: 'no' }, n), h('span', { class: 'dot', style: { background: caseColor(c) } }),
+      h('span', { class: 't' }, (c.prio ? '❗ ' : '') + caseName(c), ' ', h('small', {}, `Lage ${c.layer} · entladen als ${t.order.length - n + 1}.`)),
+      h('button', { class: 'btn sm', 'aria-label': 'Früher laden', onclick: e => { e.stopPropagation(); moveOrder(c, -1); } }, '▲'),
+      h('button', { class: 'btn sm', 'aria-label': 'Später laden', onclick: e => { e.stopPropagation(); moveOrder(c, 1); } }, '▼')));
+  }
+}
+// Ladereihenfolge inkl. Ladebalken (ein Balken kommt nach der letzten Kiste vor ihm)
+function orderedRows(t) {
+  const cs = t.order.map(id => S.cases.find(c => c.id === id)).filter(Boolean);
+  const rows = cs.map(c => ({ c }));
+  const bars = barsIn(t.id).slice().sort((a, b) => a.y - b.y);
+  for (const b of bars) {
+    let at = 0;
+    rows.forEach((r, i) => { if (r.c && r.c.layer === b.layer && r.c.y + fp(r.c).d / 2 < b.y) at = i + 1; if (r.bar && r.bar.y < b.y) at = Math.max(at, i + 1); });
+    rows.splice(at, 0, { bar: b });
+  }
+  return rows;
+}
+
+/* ---------- Aktionen ---------- */
+function setTruckType(key) {
+  const t = truck(), p = TRUCKS.find(x => x.key === key);
+  t.type = key; if (key !== 'custom') Object.assign(t, { L: p.L, W: p.W, H: p.H, kg: p.kg });
+  t.layers = Math.max(t.layers, 1); S.zoom = 1; commit();
+}
+function setTruckCount(n) {
+  n = Math.max(1, Math.min(30, n || 1));
+  while (S.trucks.length < n) { const last = S.trucks[S.trucks.length - 1]; const nt = freshTruck(S.trucks.length + 1, last.type); if (last.type === 'custom') Object.assign(nt, { L: last.L, W: last.W, H: last.H, kg: last.kg }); S.trucks.push(nt); }
+  if (S.trucks.length > n) {
+    const gone = S.trucks.slice(n), loaded = gone.reduce((s, t) => s + casesIn(t.id).length, 0);
+    if (loaded && !confirm(`${gone.length} Truck(s) mit ${loaded} geladenen Kisten entfernen? Die Kisten kommen zurück in die Ablage.`)) { render(); return; }
+    gone.forEach(t => { casesIn(t.id).forEach(c => { c.truckId = null; }); S.bars = S.bars.filter(b => b.truckId !== t.id); });
+    S.trucks = S.trucks.slice(0, n);
+  }
+  normalize(); commit();
+}
+function setLayers(n) { const t = truck(); t.layers = n; if (casesIn(t.id).some(c => c.layer > n)) { casesIn(t.id).filter(c => c.layer > n).forEach(c => c.layer = n); toast('Kisten aus höheren Lagen liegen jetzt in Lage ' + n); } S.layer = Math.min(S.layer, n); commit(); }
+function renameTruck(t) {
+  dialog('Truck umbenennen', [{ key: 'name', label: 'Name', value: t.name, placeholder: 'z. B. Licht Truck' }], v => { t.name = v.name.trim() || t.name; commit(); });
+}
+function addBar() {
+  const t = truck(), lay = S.layer;
+  const maxY = casesIn(t.id, lay).reduce((m, c) => Math.max(m, c.y + fp(c).d), 0);
+  const b = { id: uid(), truckId: t.id, layer: lay, y: Math.min(t.L - BAR_T, Math.round(maxY)) };
+  S.bars.push(b); sel = { kind: 'bar', id: b.id }; commit();
+}
+function rotate(c) {
+  c.rot = !c.rot;
+  const t = truckById(c.truckId);
+  if (t) { const f = fp(c); c.x = Math.max(0, Math.min(t.W - f.w, c.x)); c.y = Math.max(0, Math.min(t.L - f.d, c.y)); }
+  commit();
+}
+function unplace(c) { const t = truckById(c.truckId); if (t) t.order = t.order.filter(id => id !== c.id); c.truckId = null; commit(); }
+function moveOrder(c, d) { const t = truckById(c.truckId); if (!t) return; const i = t.order.indexOf(c.id), j = i + d; if (j < 0 || j >= t.order.length) return; [t.order[i], t.order[j]] = [t.order[j], t.order[i]]; commit(); }
+function autoOrder(t) {
+  // von der Stirnwand nach hinten, innerhalb eines Stapels von unten nach oben, dann von links nach rechts
+  const cs = casesIn(t.id);
+  cs.sort((a, b) => (Math.floor(a.y / 250) - Math.floor(b.y / 250)) || (a.layer - b.layer) || (a.x - b.x));
+  t.order = cs.map(c => c.id);
+}
+// erster freier Platz von der Stirnwand aus (in höheren Lagen nur auf Kisten und unter der Decke)
+function findSpot(t, c, layer) {
+  const f = fp(c), rects = casesIn(t.id, layer).filter(o => o.id !== c.id).map(rectOf);
+  barsIn(t.id, layer).forEach(b => rects.push({ x: 0, y: b.y, w: t.W, d: BAR_T }));
+  const lower = layer > 1 ? casesIn(t.id, layer - 1) : [];
+  const xs = [...new Set([0, t.W - f.w, ...rects.map(r => r.x + r.w), ...lower.map(o => o.x)])].filter(x => x >= 0 && x + f.w <= t.W).sort((a, b) => a - b);
+  const ys = [...new Set([0, ...rects.map(r => r.y + r.d), ...lower.map(o => o.y)])].filter(y => y + f.d <= t.L).sort((a, b) => a - b);
+  for (const y of ys) for (const x of xs) {
+    const r = { x, y, w: f.w, d: f.d };
+    if (rects.some(o => overlap(r, o))) continue;
+    if (layer > 1) {
+      const under = lower.filter(o => overlap(r, rectOf(o)));
+      if (!under.length || under.some(o => typeOf(o).stack === false)) continue;
+      const memo = new Map(), top = Math.max(...under.map(o => stackInfo(o, memo).top)) + typeOf(c).H;
+      if (top > t.H) continue;
+    }
+    return { x, y };
+  }
+  return null;
+}
+function autoPlace(c) {
+  const t = truck();
+  let spot = findSpot(t, c, S.layer);
+  if (!spot) { c.rot = !c.rot; spot = findSpot(t, c, S.layer); if (!spot) c.rot = !c.rot; }
+  if (!spot) { toast(`In ${t.name}, Lage ${S.layer} ist kein passender Platz frei.`); return; }
+  place(c, t, spot.x, spot.y, S.layer); sel = { kind: 'case', id: c.id }; commit();
+}
+function place(c, t, x, y, layer) {
+  const old = truckById(c.truckId);
+  if (old && old !== t) old.order = old.order.filter(id => id !== c.id);
+  c.truckId = t.id; c.x = Math.round(x); c.y = Math.round(y); c.layer = layer;
+  if (!t.order.includes(c.id)) t.order.push(c.id);
+}
+
+/* ---------- Ziehen ---------- */
+let lastTap = { id: null, t: 0 };
+function snap(t, c, x, y, w, d, layer) {
+  const th = 12 / k;
+  const xs = [0, t.W - w], ys = [0, t.L - d];
+  for (const o of casesIn(t.id, layer)) {
+    if (o.id === c.id) continue; const f = fp(o);
+    xs.push(o.x + f.w, o.x - w, o.x, o.x + f.w - w); ys.push(o.y + f.d, o.y - d, o.y, o.y + f.d - d);
+  }
+  for (const b of barsIn(t.id, layer)) ys.push(b.y + BAR_T, b.y - d);
+  let bx = Math.round(x / 10) * 10, by = Math.round(y / 10) * 10, dx = th, dy = th;
+  for (const v of xs) if (Math.abs(v - x) < dx) { dx = Math.abs(v - x); bx = v; }
+  for (const v of ys) if (Math.abs(v - y) < dy) { dy = Math.abs(v - y); by = v; }
+  bx = Math.max(0, Math.min(Math.max(0, t.W - w), bx));
+  by = Math.max(0, Math.min(Math.max(0, t.L - d), by));
+  return [bx, by];
+}
+// liegt die Kiste auf einer anderen, rutscht sie an den nächsten freien Platz (max. ca. 1,5 m weit)
+function nearestFree(t, c, x, y, f, layer) {
+  const rects = casesIn(t.id, layer).filter(o => o.id !== c.id).map(rectOf);
+  barsIn(t.id, layer).forEach(b => rects.push({ x: 0, y: b.y, w: t.W, d: BAR_T }));
+  const free = (px, py) => px >= 0 && py >= 0 && px + f.w <= t.W && py + f.d <= t.L && !rects.some(o => overlap({ x: px, y: py, w: f.w, d: f.d }, o));
+  if (free(x, y)) return { x, y };
+  const xs = [x, 0, t.W - f.w], ys = [y, 0, t.L - f.d];
+  for (const o of rects) { xs.push(o.x + o.w, o.x - f.w, o.x); ys.push(o.y + o.d, o.y - f.d, o.y); }
+  let best = null, bd = 1500;
+  for (const px of xs) for (const py of ys) { const dd = Math.hypot(px - x, py - y); if (dd < bd && free(px, py)) { bd = dd; best = { x: px, y: py }; } }
+  return best;
+}
+function dragCase(e, c) {
+  if (e.button > 0) return;
+  e.preventDefault();
+  const src = e.currentTarget, r = src.getBoundingClientRect();
+  const off = { x: e.clientX - r.left, y: e.clientY - r.top }, sx = e.clientX, sy = e.clientY;
+  let ghost = null, target = null;
+  const f = fp(c);
+  const move = ev => {
+    if (!ghost && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 6) return;
+    if (!ghost) {
+      ghost = src.cloneNode(true); ghost.classList.add('ghost'); ghost.classList.remove('sel');
+      caseFace(ghost, c, f.w, f.d); document.body.append(ghost); src.classList.add('dragsrc');
+    }
+    const floor = $('#floor'), fr = floor.getBoundingClientRect(), t = truck();
+    let gx = ev.clientX - off.x, gy = ev.clientY - off.y;
+    target = null;
+    const cx = ev.clientX, cy = ev.clientY;
+    if (cx > fr.left - 30 && cx < fr.right + 30 && cy > fr.top - 30 && cy < fr.bottom + 30) {
+      let [mx, my] = snap(t, c, (gx - fr.left) / k, (gy - fr.top) / k, f.w, f.d, S.layer);
+      gx = fr.left + mx * k; gy = fr.top + my * k;
+      const rr = { x: mx, y: my, w: f.w, d: f.d };
+      let bad = f.w > t.W || f.d > t.L;
+      if (!bad) { const fr2 = nearestFree(t, c, mx, my, f, S.layer); if (fr2) { mx = fr2.x; my = fr2.y; gx = fr.left + mx * k; gy = fr.top + my * k; } else bad = true; }
+      ghost.classList.toggle('bad', bad);
+      target = { x: mx, y: my };
+    } else ghost.classList.remove('bad');
+    const tray = $('#tray'); if (tray) { const tr = tray.getBoundingClientRect(); tray.classList.toggle('hot', !!c.truckId && cx > tr.left && cx < tr.right && cy > tr.top && cy < tr.bottom); }
+    ghost.style.left = gx + 'px'; ghost.style.top = gy + 'px';
+  };
+  const up = ev => {
+    window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+    if (!ghost) { // Tippen
+      const now = Date.now();
+      if (lastTap.id === c.id && now - lastTap.t < 350) { lastTap = { id: null, t: 0 }; sel = { kind: 'case', id: c.id }; rotate(c); return; }
+      lastTap = { id: c.id, t: now }; sel = { kind: 'case', id: c.id }; render(); return;
+    }
+    ghost.remove(); src.classList.remove('dragsrc');
+    const tray = $('#tray');
+    const overTray = tray && (() => { const tr = tray.getBoundingClientRect(); return ev.clientX > tr.left && ev.clientX < tr.right && ev.clientY > tr.top && ev.clientY < tr.bottom; })();
+    if (target) { place(c, truck(), target.x, target.y, S.layer); sel = { kind: 'case', id: c.id }; commit(); }
+    else if (overTray && c.truckId) { sel = { kind: 'case', id: c.id }; unplace(c); }
+    else render();
+  };
+  window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+}
+function dragBar(e, b) {
+  e.preventDefault(); e.stopPropagation();
+  const el = e.currentTarget, sy = e.clientY, y0 = b.y, t = truck(); let moved = false;
+  const move = ev => {
+    const dy = (ev.clientY - sy) / k; if (Math.abs(ev.clientY - sy) > 3) moved = true;
+    let y = Math.round((y0 + dy) / 10) * 10;
+    const th = 12 / k;
+    for (const c of casesIn(t.id, b.layer)) { const e2 = c.y + fp(c).d; if (Math.abs(e2 - y) < th) y = e2; if (Math.abs(c.y - BAR_T - y) < th) y = c.y - BAR_T; }
+    b.y = Math.max(0, Math.min(t.L - BAR_T, y)); el.style.top = b.y * k + 'px';
+  };
+  const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); sel = { kind: 'bar', id: b.id }; commit(); };
+  window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+}
+
+/* ---------- Dialoge ---------- */
+function dialog(title, fields, onOk, extra) {
+  const ov = h('div', { class: 'ov' }), form = h('form', { class: 'dlg' });
+  const inputs = {};
+  form.append(h('h2', {}, title));
+  for (const f of fields) {
+    let inp;
+    if (f.type === 'select') inp = h('select', { onchange: f.onchange }, f.options.map(o => h('option', { value: o[0], selected: String(o[0]) === String(f.value) }, o[1])));
+    else if (f.type === 'checkbox') { inp = h('input', { type: 'checkbox', checked: !!f.value }); inputs[f.key] = inp; form.append(h('label', { class: 'chk' }, inp, f.label)); continue; }
+    else inp = h('input', { type: f.type || 'text', value: f.value ?? '', placeholder: f.placeholder || '', min: f.min, step: f.step });
+    inputs[f.key] = inp;
+    const lab = h('label', { class: 'f', style: f.half ? {} : { gridColumn: '1/-1' } }, f.label, inp);
+    form.append(lab);
+  }
+  if (extra) extra(form, inputs);
+  const close = () => ov.remove();
+  form.append(h('div', { class: 'acts' },
+    ...(fields.del ? [h('button', { type: 'button', class: 'btn danger', style: { marginRight: 'auto' }, onclick: () => { if (fields.del()) close(); } }, 'Löschen')] : []),
+    h('button', { type: 'button', class: 'btn', onclick: close }, 'Abbrechen'),
+    h('button', { type: 'submit', class: 'btn solid' }, 'Speichern')));
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const v = {}; for (const [key, inp] of Object.entries(inputs)) v[key] = inp.type === 'checkbox' ? inp.checked : inp.value;
+    if (onOk(v) !== false) close();
+  });
+  ov.addEventListener('pointerdown', e => { if (e.target === ov) close(); });
+  ov.append(form); document.body.append(ov);
+  setTimeout(() => form.querySelector('input:not([type=checkbox]),select')?.focus(), 30);
+  return { form, inputs, close };
+}
+function typeDialog(ty, groupId, special) {
+  const isNew = !ty;
+  ty ||= { name: '', L: 1200, W: 600, H: 800, kg: 0, qty: 1, color: null, content: '', stack: true, groupId: groupId || S.groups[0]?.id };
+  const qty = isNew ? 1 : S.cases.filter(c => c.typeId === ty.id).length;
+  const presetOpts = [['', special ? '— Sondergröße: eigene Maße —' : '— Vorlage wählen oder eigene Maße —'], ...PRESETS.map((p, i) => [i, `${p[1]} (${p[2]}×${p[3]}×${p[4]})`])];
+  const fields = [
+    { key: 'preset', label: 'Vorlage (Standardkisten)', type: 'select', options: presetOpts, value: '' },
+    { key: 'name', label: 'Name / Inhalt der Kistenart', value: ty.name, placeholder: 'z. B. Motorcase Licht Front' },
+    { key: 'groupId', label: 'Kategorie', type: 'select', options: S.groups.map(g => [g.id, g.name]), value: ty.groupId },
+  ];
+  const d = dialog(isNew ? (special ? 'Sondergröße anlegen' : 'Kistentyp anlegen') : 'Kistentyp bearbeiten', Object.assign(fields, isNew ? {} : { del: () => {
+    const n = S.cases.filter(c => c.typeId === ty.id).length;
+    if (!confirm(`„${ty.name}“ mit ${n} Kiste(n) löschen?`)) return false;
+    S.cases.filter(c => c.typeId === ty.id).forEach(c => { const t = truckById(c.truckId); if (t) t.order = t.order.filter(id => id !== c.id); });
+    S.cases = S.cases.filter(c => c.typeId !== ty.id); S.types = S.types.filter(t => t !== ty);
+    if (trayFilter === ty.id) trayFilter = 'all'; sel = null; commit(); return true;
+  } }), v => {
+    const L = +d.inputs.L.value, W = +d.inputs.W.value, H = +d.inputs.H.value;
+    if (!(L > 0 && W > 0 && H > 0)) { alert('Bitte Länge, Breite und Höhe in mm eintragen.'); return false; }
+    Object.assign(ty, { name: v.name.trim() || 'Kiste', groupId: v.groupId, L, W, H, kg: +d.inputs.kg.value || 0, content: d.inputs.content.value.trim(), stack: d.inputs.stack.checked, color: d._color !== undefined ? d._color : ty.color });
+    if (isNew) { ty.id = uid(); S.types.push(ty); }
+    syncCases(ty, Math.max(0, Math.min(200, +d.inputs.qty.value || 0)));
+    trayFilter = ty.id; tab = 'kisten'; commit();
+  }, (form, inputs) => {
+    const num = (key, label, val, step = 10) => { const i = h('input', { type: 'number', min: 0, step, value: val }); inputs[key] = i; return h('label', { class: 'f' }, label, i); };
+    form.append(h('div', { class: 'grid3' }, num('L', 'Länge mm', ty.L), num('W', 'Breite mm', ty.W), num('H', 'Höhe mm', ty.H)));
+    form.append(h('div', { class: 'grid2' }, num('qty', 'Menge (Stück)', qty, 1), num('kg', 'Gewicht je Kiste kg', ty.kg, 1)));
+    const ci = h('input', { value: ty.content || '', placeholder: 'gleicher Inhalt aller Kisten dieser Art' }); inputs.content = ci;
+    form.append(h('label', { class: 'f' }, 'Inhalt (optional)', ci));
+    const st = h('input', { type: 'checkbox', checked: ty.stack !== false }); inputs.stack = st;
+    form.append(h('label', { class: 'chk' }, st, 'Stapelbar (darf etwas darauf stehen)'));
+    const palWrap = h('div', {});
+    const drawPal = cur => { palWrap.innerHTML = ''; palWrap.append(h('span', { class: 'hint' }, 'Farbe (leer = Farbe der Kategorie)'), palette(cur, col => { d._color = col; drawPal(col); }, true)); };
+    drawPal(ty.color); form.append(palWrap);
+    form.append(h('div', { class: 'hint' }, 'Vorlagen sind typische Außenmaße – bitte mit dem eigenen Bestand abgleichen. Gleiche Kisten mit gleichem Inhalt als ein Typ mit Menge anlegen; jede einzelne Kiste lässt sich danach umbenennen.'));
+    form.querySelector('select').addEventListener('change', e => {
+      const p = PRESETS[e.target.value]; if (!p) return;
+      inputs.L.value = p[2]; inputs.W.value = p[3]; inputs.H.value = p[4]; inputs.kg.value = p[5];
+      if (!inputs.name.value.trim()) inputs.name.value = p[1];
+      const gname = { 'Kabel & Strom': 'Strom & Kabel' }[p[0]] || p[0];
+      const g = S.groups.find(g => g.name === gname); if (g && isNew && !special) inputs.groupId.value = g.id;
+    });
+  });
+  d._color = undefined;
+  // Feldreihenfolge: Maße direkt unter dem Namen
+  const grid = d.form.querySelector('.grid3'); d.form.insertBefore(grid, d.form.children[3]);
+}
+function syncCases(ty, qty) {
+  const mine = S.cases.filter(c => c.typeId === ty.id);
+  let next = mine.reduce((m, c) => Math.max(m, c.idx), 0) + 1;
+  for (let i = mine.length; i < qty; i++) S.cases.push({ id: uid(), typeId: ty.id, idx: next++, truckId: null, x: 0, y: 0, layer: 1, rot: false });
+  if (mine.length > qty) {
+    const drop = mine.slice().sort((a, b) => (!!a.truckId - !!b.truckId) || b.idx - a.idx).slice(0, mine.length - qty);
+    drop.forEach(c => { const t = truckById(c.truckId); if (t) t.order = t.order.filter(id => id !== c.id); });
+    S.cases = S.cases.filter(c => !drop.includes(c));
+  }
+  // Truck-Maße geändert? Kisten bleiben, Hinweise zeigen Überstände.
+}
+function groupDialog(g) {
+  const isNew = !(g && g.id);
+  g = isNew ? { name: '', color: COLORS[S.groups.length % COLORS.length] } : g;
+  let color = g.color;
+  const fields = [{ key: 'name', label: 'Name der Kategorie', value: g.name, placeholder: 'z. B. Licht Front' }];
+  if (!isNew) fields.del = () => {
+    if (S.types.some(t => t.groupId === g.id)) { alert('Die Kategorie enthält noch Kistentypen. Bitte zuerst verschieben oder löschen.'); return false; }
+    S.groups = S.groups.filter(x => x !== g); commit(); return true;
+  };
+  const d = dialog(isNew ? 'Kategorie anlegen' : 'Kategorie bearbeiten', fields, v => {
+    g.name = v.name.trim() || 'Kategorie'; g.color = color;
+    if (isNew) { g.id = uid(); S.groups.push(g); }
+    commit();
+  }, form => {
+    const w = h('div', {}); const draw = () => { w.innerHTML = ''; w.append(h('span', { class: 'hint' }, 'Farbe'), palette(color, c => { color = c; draw(); })); }; draw(); form.append(w);
+  });
+}
+
+/* ---------- Projekt-Datei ---------- */
+function fileMenu() {
+  const ov = h('div', { class: 'ov' }), close = () => ov.remove();
+  const dlg = h('div', { class: 'dlg' }, h('h2', {}, 'Projekt'),
+    h('button', { class: 'btn', onclick: () => { close(); exportJson(); } }, 'Als Datei speichern (.truckload.json)'),
+    h('button', { class: 'btn', onclick: () => { close(); importJson(); } }, 'Projektdatei öffnen …'),
+    h('button', { class: 'btn', onclick: () => { close(); if (confirm('Alle Trucks leeren? Die Kisten bleiben erhalten und kommen in die Ablage.')) { S.cases.forEach(c => c.truckId = null); S.trucks.forEach(t => t.order = []); S.bars = []; sel = null; commit(); } } }, 'Alle Trucks leeren'),
+    h('button', { class: 'btn danger', onclick: () => { close(); if (confirm('Neues, leeres Projekt beginnen? Das aktuelle wird ersetzt (vorher als Datei speichern!).')) { S = freshState(); normalize(); sel = null; trayFilter = 'all'; commit(); } } }, 'Neues Projekt'),
+    h('div', { class: 'hint' }, 'Daten werden automatisch auf diesem Gerät gespeichert. Zum Weitergeben oder Sichern die Projektdatei verwenden.'),
+    h('div', { class: 'acts' }, h('button', { class: 'btn', onclick: close }, 'Schließen')));
+  ov.addEventListener('pointerdown', e => { if (e.target === ov) close(); });
+  ov.append(dlg); document.body.append(ov);
+}
+const fileBase = () => (S.project || 'Truckload').replace(/[\\/:*?"<>|]+/g, ' ').trim();
+function download(blob, name) { const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
+function exportJson() { download(new Blob([JSON.stringify({ app: 'truckload', ...S }, null, 1)], { type: 'application/json' }), fileBase() + '.truckload.json'); }
+function importJson() {
+  const inp = h('input', { type: 'file', accept: '.json,application/json' });
+  inp.onchange = async () => {
+    try { const d = JSON.parse(await inp.files[0].text()); if (!d.trucks || !d.types) throw 0; delete d.app; S = d; normalize(); sel = null; trayFilter = 'all'; commit(); toast('Projekt geladen'); }
+    catch { alert('Diese Datei ist keine Truckload-Projektdatei.'); }
+  };
+  inp.click();
+}
+
+/* ---------- PDF ---------- */
+let jspdfP;
+function getJsPDF() {
+  if (window.jspdf) return Promise.resolve(window.jspdf);
+  return jspdfP ||= new Promise((res, rej) => { const s = h('script', { src: 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js' }); s.onload = () => res(window.jspdf); s.onerror = () => { jspdfP = null; rej(); }; document.head.append(s); });
+}
+const pt = s => String(s ?? '').replace(/[–—]/g, '-').replace(/[„“”]/g, '"').replace(/[‚‘’]/g, "'").replace(/″/g, '"').replace(/…/g, '...').replace(/[^\x00-\xff]/g, '');
+function pickTrucks(title, onGo, extra) {
+  const ov = h('div', { class: 'ov' }), close = () => ov.remove();
+  const boxes = S.trucks.map(t => h('input', { type: 'checkbox', checked: t.id === S.active }));
+  const opts = {};
+  const dlg = h('div', { class: 'dlg' }, h('h2', {}, title),
+    h('div', { class: 'hint' }, 'Welche Trucks?'),
+    S.trucks.map((t, i) => h('label', { class: 'chk' }, boxes[i], `${t.name} (${casesIn(t.id).length} Kisten)`)),
+    extra ? extra(opts) : null,
+    h('div', { class: 'acts' }, h('button', { class: 'btn', onclick: close }, 'Abbrechen'),
+      h('button', { class: 'btn solid', onclick: async () => {
+        const list = S.trucks.filter((t, i) => boxes[i].checked && casesIn(t.id).length);
+        if (!list.length) { alert('Bitte mindestens einen beladenen Truck wählen.'); return; }
+        close();
+        let lib; try { lib = await getJsPDF(); } catch { alert('Der PDF-Baustein konnte nicht geladen werden. Bitte die Internetverbindung prüfen und erneut versuchen.'); return; }
+        onGo(lib.jsPDF, list, opts);
+      } }, 'PDF erstellen')));
+  ov.addEventListener('pointerdown', e => { if (e.target === ov) close(); });
+  ov.append(dlg); document.body.append(ov);
+}
+function exportPlan() {
+  pickTrucks('PDF Ladeplan', (jsPDF, list) => {
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+    list.forEach((t, i) => { if (i) doc.addPage('a4', 'landscape'); planPage(doc, t); listPages(doc, t); });
+    doc.save(fileBase() + ' Ladeplan.pdf');
+  });
+}
+function planPage(doc, t) {
+  const W = 297, H = 210;
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.setTextColor(20);
+  doc.text(pt(t.name), 12, 15);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(90);
+  const cs = casesIn(t.id), kg = cs.reduce((s, c) => s + (+typeOf(c).kg || 0), 0);
+  doc.text(pt(`${TRUCKS.find(p => p.key === t.type)?.name || ''} · Innen ${fmt(t.L)} x ${fmt(t.W)} x ${fmt(t.H)} mm · ${cs.length} Kisten · ${fmt(kg)} kg von ${fmt(t.kg)} kg` + (S.project ? ' · ' + S.project : '')), 12, 21);
+  const layers = Array.from({ length: t.layers }, (_, i) => i + 1).filter(l => l === 1 || casesIn(t.id, l).length || barsIn(t.id, l).length);
+  const top = 34, bottom = H - 14, availH = bottom - top - 8;
+  const colW = (W - 24) / layers.length;
+  const s = Math.min(availH / t.L, (colW - 22) / t.W);
+  doc.setFontSize(8); doc.setTextColor(110);
+  doc.text(pt(`Maßstab 1:${fmt(Math.round(1 / s / 5) * 5)} · Front/Stirnwand oben, Ladetüren unten · Zahl = Lade-Nr.`), W - 12, 21, { align: 'right' });
+  layers.forEach((l, li) => {
+    const ox = 12 + li * colW + (colW - t.W * s) / 2, oy = top + 4;
+    doc.setFontSize(10); doc.setTextColor(30); doc.setFont('helvetica', 'bold');
+    doc.text(layers.length > 1 ? `Lage ${l}` : 'Ladefläche', ox + t.W * s / 2, top - 2, { align: 'center' });
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(120);
+    doc.text('FRONT', ox + t.W * s / 2, oy - 1, { align: 'center' });
+    doc.text('TUEREN', ox + t.W * s / 2, oy + t.L * s + 3.5, { align: 'center' });
+    doc.setDrawColor(60); doc.setLineWidth(.6); doc.setFillColor(246, 247, 249); doc.rect(ox, oy, t.W * s, t.L * s, 'FD');
+    // Meter-Marken
+    doc.setLineWidth(.15); doc.setDrawColor(200);
+    for (let m = 1000; m < t.L; m += 1000) { doc.line(ox - 2, oy + m * s, ox, oy + m * s); doc.setFontSize(5.5); doc.setTextColor(150); doc.text(String(m / 1000), ox - 2.6, oy + m * s + 1, { align: 'right' }); }
+    if (l > 1) for (const c of casesIn(t.id, l - 1)) { const f = fp(c); doc.setDrawColor(190); doc.setLineDashPattern([.8, .8], 0); doc.rect(ox + c.x * s, oy + c.y * s, f.w * s, f.d * s); doc.setLineDashPattern([], 0); }
+    for (const c of casesIn(t.id, l)) {
+      const f = fp(c), x = ox + c.x * s, y = oy + c.y * s, w = f.w * s, d = f.d * s, col = caseColor(c);
+      doc.setFillColor(...rgb(col)); doc.setDrawColor(40); doc.setLineWidth(.25); doc.rect(x, y, w, d, 'FD');
+      const tc = ink(col) === '#fff' ? 255 : 20; doc.setTextColor(tc);
+      const fs = Math.max(5, Math.min(13, Math.min(w, d) * 1.6));
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(fs);
+      doc.text(String(loadNo(c)), x + w / 2, y + d / 2 + (w > 14 && d > 9 ? -.4 : fs * .13), { align: 'center' });
+      if (w > 14 && d > 9) { doc.setFont('helvetica', 'normal'); doc.setFontSize(Math.max(4.5, Math.min(7, w / 4))); doc.text(doc.splitTextToSize(pt(caseName(c)), w - 1.5)[0], x + w / 2, y + d / 2 + fs * .32 + 1.2, { align: 'center' }); }
+      if (c.prio) { doc.setTextColor(200, 0, 0); doc.setFontSize(8); doc.setFont('helvetica', 'bold'); doc.text('!', x + w - 1.2, y + 3); }
+    }
+    for (const b of barsIn(t.id, l)) { doc.setFillColor(245, 197, 24); doc.setDrawColor(30); doc.rect(ox - .8, oy + b.y * s, t.W * s + 1.6, Math.max(.8, BAR_T * s), 'FD'); }
+  });
+}
+function listPages(doc, t) {
+  doc.addPage('a4', 'portrait');
+  const cols = [['Lade', 11], ['Entl.', 11], ['Kiste', 52], ['Kategorie', 27], ['Maße L x B x H mm', 33], ['kg', 11], ['Lage', 10], ['Inhalt / Notiz', 35]];
+  let y = 16;
+  const head = () => {
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(14); doc.setTextColor(20); doc.text(pt(t.name + ' - Ladeliste'), 10, y); y += 7;
+    doc.setFontSize(8); doc.setFillColor(35, 42, 56); doc.rect(10, y - 4, 190, 6, 'F'); doc.setTextColor(255);
+    let x = 11; for (const [n, w] of cols) { doc.text(n, x, y); x += w; } y += 5;
+    doc.setFont('helvetica', 'normal');
+  };
+  head();
+  const rows = orderedRows(t), n = t.order.length;
+  let zebra = false;
+  for (const r of rows) {
+    if (r.bar) {
+      if (y > 285) { doc.addPage('a4', 'portrait'); y = 16; head(); }
+      doc.setFillColor(253, 240, 190); doc.rect(10, y - 3.6, 190, 5.4, 'F'); doc.setTextColor(80); doc.setFontSize(8);
+      doc.text(pt(`- Ladebalken (Lage ${r.bar.layer}, ${fmtM(r.bar.y)} ab Stirnwand) -`), 105, y, { align: 'center' }); y += 5.6; continue;
+    }
+    const c = r.c, ty = typeOf(c), no = loadNo(c);
+    const cells = [String(no), String(n - no + 1), (c.prio ? '! ' : '') + caseName(c), groupOf(ty).name, `${fmt(ty.L)} x ${fmt(ty.W)} x ${fmt(ty.H)}`, ty.kg ? fmt(ty.kg) : '', String(c.layer), caseContent(c)];
+    doc.setFontSize(8);
+    const wrapped = cells.map((v, i) => doc.splitTextToSize(pt(v), cols[i][1] - 2));
+    const lh = Math.max(...wrapped.map(w => w.length)) * 3.4 + 2;
+    if (y + lh > 290) { doc.addPage('a4', 'portrait'); y = 16; head(); }
+    if (zebra) { doc.setFillColor(244, 246, 249); doc.rect(10, y - 3.6, 190, lh, 'F'); } zebra = !zebra;
+    doc.setFillColor(...rgb(caseColor(c))); doc.rect(10, y - 3.6, 1.6, lh, 'F');
+    let x = 12;
+    wrapped.forEach((w, i) => { doc.setTextColor(i === 2 && c.prio ? 180 : 25, 25, 25); doc.setFont('helvetica', i === 0 ? 'bold' : 'normal'); doc.text(w, x, y); x += cols[i][1]; });
+    y += lh;
+  }
+  const kg = casesIn(t.id).reduce((s, c) => s + (+typeOf(c).kg || 0), 0);
+  y += 3; doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(30);
+  doc.text(pt(`${n} Kisten · Gesamtgewicht ${fmt(kg)} kg (Nutzlast ${fmt(t.kg)} kg)`), 10, Math.min(y, 292));
+}
+function exportLabels() {
+  pickTrucks('Labels drucken', (jsPDF, list, opts) => {
+    const fmtKey = opts.fmt.value;
+    const F = { a6: { page: 'a4', o: 'portrait', w: 105, h: 148.5, cols: 2, rows: 2, f: 1 }, a7: { page: 'a4', o: 'landscape', w: 74.25, h: 105, cols: 4, rows: 2, f: .62 }, l100: { page: [100, 150], o: 'portrait', w: 100, h: 150, cols: 1, rows: 1, f: 1 } }[fmtKey];
+    const doc = new jsPDF({ orientation: F.o, unit: 'mm', format: F.page });
+    let i = 0;
+    for (const t of list) for (const r of orderedRows(t)) {
+      if (!r.c) continue;
+      const per = F.cols * F.rows, slot = i % per;
+      if (i && !slot) doc.addPage(F.page, F.o);
+      label(doc, r.c, t, (slot % F.cols) * F.w, Math.floor(slot / F.cols) * F.h, F.w, F.h, F.f);
+      i++;
+    }
+    doc.save(fileBase() + ' Labels.pdf');
+  }, opts => {
+    opts.fmt = h('select', {}, h('option', { value: 'a6' }, 'A6 – 4 Labels pro A4-Seite'), h('option', { value: 'a7' }, 'A7 – 8 Labels pro A4-Seite (quer)'), h('option', { value: 'l100' }, '100 × 150 mm – Etikettendrucker'));
+    return h('label', { class: 'f' }, 'Format', opts.fmt);
+  });
+}
+function label(doc, c, t, x, y, w, hgt, f) {
+  const m = 4 * f, ty = typeOf(c), g = groupOf(ty), col = caseColor(c), no = loadNo(c), n = t.order.length;
+  doc.setDrawColor(170); doc.setLineWidth(.2); doc.setLineDashPattern([1, 1], 0); doc.rect(x, y, w, hgt); doc.setLineDashPattern([], 0);
+  const bx = x + m, by = y + m, bw = w - 2 * m, bh = hgt - 2 * m;
+  doc.setDrawColor(30); doc.setLineWidth(.5); doc.rect(bx, by, bw, bh);
+  const band = 13 * f;
+  doc.setFillColor(...rgb(col)); doc.rect(bx, by, bw, band, 'F');
+  const tc = ink(col) === '#fff' ? 255 : 20; doc.setTextColor(tc);
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(13 * f);
+  doc.text(doc.splitTextToSize(pt(t.name.toUpperCase()), bw - 4)[0], bx + 2.5, by + band * .62);
+  doc.setFontSize(9 * f); doc.setFont('helvetica', 'normal');
+  doc.text(pt(g.name), bx + bw - 2.5, by + band * .62, { align: 'right' });
+  doc.setTextColor(20);
+  doc.setFontSize(8 * f); doc.text('LADE-NR.', bx + bw / 2, by + band + 7 * f, { align: 'center' });
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(96 * f);
+  doc.text(String(no), bx + bw / 2, by + band + 40 * f, { align: 'center' });
+  doc.setFontSize(9 * f); doc.setFont('helvetica', 'normal');
+  doc.text(pt(`von ${n} · wird als ${n - no + 1}. entladen · Lage ${c.layer}`), bx + bw / 2, by + band + 48 * f, { align: 'center' });
+  let yy = by + band + 59 * f;
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(15 * f);
+  const nm = doc.splitTextToSize(pt(caseName(c)), bw - 6).slice(0, 2); doc.text(nm, bx + bw / 2, yy, { align: 'center' }); yy += nm.length * 6.2 * f;
+  const content = caseContent(c);
+  if (content) { doc.setFont('helvetica', 'normal'); doc.setFontSize(10 * f); const ct = doc.splitTextToSize(pt(content), bw - 8).slice(0, 4); doc.text(ct, bx + bw / 2, yy + 1, { align: 'center' }); }
+  if (c.prio) { const ph = 9 * f; doc.setFillColor(205, 30, 36); doc.rect(bx, by + bh - 9 * f - ph, bw, ph, 'F'); doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(11 * f); doc.text('ZUERST BENOETIGT', bx + bw / 2, by + bh - 9 * f - ph * .3, { align: 'center' }); }
+  doc.setTextColor(60); doc.setFont('helvetica', 'normal'); doc.setFontSize(8 * f);
+  doc.text(pt(`${fmt(ty.L)} x ${fmt(ty.W)} x ${fmt(ty.H)} mm` + (ty.kg ? ` · ${fmt(ty.kg)} kg` : '') + (S.project ? ` · ${S.project}` : '')), bx + bw / 2, by + bh - 3 * f, { align: 'center' });
+}
+
+/* ---------- Start ---------- */
+$('#proj').addEventListener('change', e => { S.project = e.target.value.trim(); save(); });
+$('#bFile').onclick = fileMenu;
+$('#bPdf').onclick = exportPlan;
+$('#bLbl').onclick = exportLabels;
+document.addEventListener('keydown', e => {
+  if (e.target.closest('input,select,textarea') || document.querySelector('.ov')) { if (e.key === 'Escape') document.querySelector('.ov')?.remove(); return; }
+  const c = sel?.kind === 'case' && S.cases.find(x => x.id === sel.id);
+  if (e.key === 'Escape') { sel = null; render(); }
+  else if (c && (e.key === 'r' || e.key === 'R')) rotate(c);
+  else if (sel && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); if (c) { if (c.truckId) unplace(c); } else { S.bars = S.bars.filter(b => b.id !== sel.id); sel = null; commit(); } }
+});
+let rzT; window.addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(render, 80); });
+render();
+</script>
+</body>
+</html>
